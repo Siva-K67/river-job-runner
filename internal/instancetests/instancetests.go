@@ -32,16 +32,16 @@ type Worker struct {
 func (w *Worker) Timeout(*river.Job[Args]) time.Duration { return w.JobTimeout }
 
 func (w *Worker) Work(ctx context.Context, job *river.Job[Args]) error {
-	return livestatus.Run(ctx, w.Logger, job.ID, Checks(job.Args.URL))
+	return livestatus.Run(ctx, w.Logger, job.ID, Tests(job.Args.URL))
 }
 
-// Checks returns every instance test for url. To add a test, write a function
-// that returns a livestatus.TestFunc and add one line here.
-func Checks(url string) []livestatus.Check {
-	return []livestatus.Check{
-		{Name: "url_reachable", Test: urlReachable(url)},
-		{Name: "good_status", Test: goodStatus(url)},
-		{Name: "answers_fast", Test: answersFast(url)},
-		{Name: "panics", Test: panics()},
+// Tests returns every instance test for url. To add a test, write a function
+// that returns a livestatus.Test and add it to this list.
+func Tests(url string) []livestatus.Test {
+	return []livestatus.Test{
+		urlReachable(url),
+		goodStatus(url),
+		answersFast(url),
+		panics(),
 	}
 }

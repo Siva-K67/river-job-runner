@@ -1,4 +1,4 @@
-// Package livestatus runs several checks inside ONE River job and keeps a live
+// Package livestatus runs several tests inside ONE River job and keeps a live
 // status JSON on the job's database row, in this shape:
 //
 //	{"tests": [
@@ -36,21 +36,29 @@ const (
 	StatusError   = "ERROR"
 )
 
-// Test is anything that can run against the target. Return nil for PASS,
+// Test is one named check inside the job. Run returns nil for PASS,
 // Failf(...) for FAIL, or any other error (or a panic) for ERROR.
 type Test interface {
+	Name() string
 	Run(ctx context.Context) error
 }
 
-// TestFunc lets a plain function be used as a Test, like http.HandlerFunc.
+// TestFunc lets a plain function be used as a Test body, like http.HandlerFunc.
 type TestFunc func(ctx context.Context) error
 
 func (f TestFunc) Run(ctx context.Context) error { return f(ctx) }
 
-// Check is one named test inside the job.
-type Check struct {
-	Name string
-	Test Test
+// namedTest pairs a name with a test function.
+type namedTest struct {
+	name string
+	TestFunc
+}
+
+func (t namedTest) Name() string { return t.name }
+
+// NewTest builds a Test from a name and a function.
+func NewTest(name string, fn func(ctx context.Context) error) Test {
+	return namedTest{name: name, TestFunc: fn}
 }
 
 // failure is the error type behind Failf.
@@ -77,12 +85,12 @@ func now() time.Time { return time.Now().UTC().Truncate(time.Millisecond) }
 // Run marks every check PENDING, then runs them one after another, marking each
 // RUNNING and then PASS, FAIL or ERROR. A failed check or a panic does not stop
 // the job. It must be called from inside a River worker's Work function.
-func Run(ctx context.Context, logger *slog.Logger, jobID int64, checks []Check) error {
+func Run(ctx context.Context, logger *slog.Logger, jobID int64, toRun []Test) error {
 	client := river.ClientFromContext[pgx.Tx](ctx)
 	start := now()
-	tests := make([]TestStatus, len(checks))
-	for i, c := range checks {
-		tests[i] = TestStatus{Name: c.Name, Status: StatusPending, CreatedAt: start, UpdatedAt: start}
+	tests := make([]TestStatus, len(toRun))
+	for i, t := range toRun {
+		tests[i] = TestStatus{Name: t.Name(), Status: StatusPending, CreatedAt: start, UpdatedAt: start}
 	}
 	// JobUpdate replaces the whole saved output, so we always save the full list.
 	save := func(i int) error {
@@ -96,17 +104,17 @@ func Run(ctx context.Context, logger *slog.Logger, jobID int64, checks []Check) 
 		}
 		return nil
 	}
-	for i := range checks {
+	for i := range toRun {
 		if err := save(i); err != nil {
 			return err
 		}
 	}
-	for i, c := range checks {
+	for i, t := range toRun {
 		tests[i].Status = StatusRunning
 		if err := save(i); err != nil {
 			return err
 		}
-		status, message := outcome(ctx, c)
+		status, message := outcome(ctx, t)
 		if ctx.Err() != nil {
 			return ctx.Err() // the job was killed, not a test result
 		}
@@ -119,13 +127,13 @@ func Run(ctx context.Context, logger *slog.Logger, jobID int64, checks []Check) 
 }
 
 // outcome runs one check and turns its result (or panic) into a status.
-func outcome(ctx context.Context, c Check) (status, message string) {
+func outcome(ctx context.Context, t Test) (status, message string) {
 	defer func() {
 		if v := recover(); v != nil {
 			status, message = StatusError, fmt.Sprintf("panic: %v", v)
 		}
 	}()
-	err := c.Test.Run(ctx)
+	err := t.Run(ctx)
 	var f *failure
 	switch {
 	case err == nil:

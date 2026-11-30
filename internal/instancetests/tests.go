@@ -10,16 +10,16 @@ import (
 )
 
 // urlReachable fails if the URL cannot be reached.
-func urlReachable(url string) livestatus.TestFunc {
-	return func(ctx context.Context) error {
+func urlReachable(url string) livestatus.Test {
+	return livestatus.NewTest("url_reachable", func(ctx context.Context) error {
 		_, _, err := get(ctx, url)
 		return err
-	}
+	})
 }
 
 // goodStatus fails unless the URL answers with HTTP 200.
-func goodStatus(url string) livestatus.TestFunc {
-	return func(ctx context.Context) error {
+func goodStatus(url string) livestatus.Test {
+	return livestatus.NewTest("good_status", func(ctx context.Context) error {
 		status, _, err := get(ctx, url)
 		if err != nil {
 			return err
@@ -28,12 +28,12 @@ func goodStatus(url string) livestatus.TestFunc {
 			return livestatus.Failf("expected status 200, got %d", status)
 		}
 		return nil
-	}
+	})
 }
 
 // answersFast fails if the URL takes longer than 2 seconds to answer.
-func answersFast(url string) livestatus.TestFunc {
-	return func(ctx context.Context) error {
+func answersFast(url string) livestatus.Test {
+	return livestatus.NewTest("answers_fast", func(ctx context.Context) error {
 		_, took, err := get(ctx, url)
 		if err != nil {
 			return err
@@ -42,17 +42,17 @@ func answersFast(url string) livestatus.TestFunc {
 			return livestatus.Failf("answer took %s, expected under 2s", took.Round(time.Millisecond))
 		}
 		return nil
-	}
+	})
 }
 
 // panics panics on purpose, to show the ERROR status. Remove it when real
 // tests exist.
-func panics() livestatus.TestFunc {
-	return func(ctx context.Context) error {
+func panics() livestatus.Test {
+	return livestatus.NewTest("panics", func(ctx context.Context) error {
 		var m map[string]int
 		m["x"] = 1
 		return nil
-	}
+	})
 }
 
 // get sends one GET request. The request uses ctx, so killing the job stops it.
