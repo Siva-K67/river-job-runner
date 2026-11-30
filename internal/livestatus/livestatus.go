@@ -1,5 +1,5 @@
 // Package livestatus runs several checks inside ONE River job and keeps a live
-// status JSON on the job's database row, in the shape the manager asked for:
+// status JSON on the job's database row, in this shape:
 //
 //	{"tests": [
 //	  {"test-name": "url_reachable", "status": "PASS",    "createdAt": "...", "updatedAt": "..."},
