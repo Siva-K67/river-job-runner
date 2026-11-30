@@ -1,0 +1,145 @@
+# river-job-runner
+
+A small Go server that runs tests against a URL in the background and shows the result live.
+
+## What is this and why?
+
+You send the server a URL. It starts **one background job** (using [River](https://riverqueue.com), a job queue that stores jobs in Postgres). The job runs all the "instance tests" against that URL, one after another.
+
+While the job runs, the status of every test is saved on the job's database row. You can read it at any time with `GET /test/{id}`, so you can watch tests go from `PENDING` to `RUNNING` to `PASS`, `FAIL` or `ERROR`.
+
+The tests today:
+
+| Test | What it checks | Result when it goes wrong |
+|---|---|---|
+| `url_reachable` | The URL answers | `FAIL` |
+| `good_status` | The answer is exactly HTTP 200 | `FAIL` ("expected status 200, got 404") |
+| `answers_fast` | The answer comes in under 2 seconds | `FAIL` |
+| `panics` | Panics on purpose, to show the `ERROR` status | `ERROR` (always) |
+
+Status meanings:
+- `FAIL`: the test ran properly and found a problem.
+- `ERROR`: something unexpected happened, like a panic.
+
+## Setup
+
+You need Go and Docker. The commands below are for Windows PowerShell.
+
+Start Postgres (the server expects it on port 5434):
+
+```
+docker run -d --name river-pg -e POSTGRES_PASSWORD=river -e POSTGRES_DB=river -p 5434:5432 postgres:16-alpine
+```
+
+If port 8080 is already used on your machine, pick another port. This only lasts for the current terminal window:
+
+```
+$env:HTTP_ADDR = ":7000"
+```
+
+Start the server (River creates its own tables on startup):
+
+```
+go run .
+```
+
+Leave this window open. It prints one line each time a test status changes. Stop it with Ctrl+C.
+
+### Settings
+
+All settings are environment variables. All are optional.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `HTTP_ADDR` | `:8080` | Address the server listens on |
+| `DATABASE_URL` | `postgres://postgres:river@localhost:5434/river` | Postgres connection string |
+| `RIVER_MAX_WORKERS` | `5` | How many jobs run at the same time |
+| `RIVER_JOB_TIMEOUT` | `60s` | A job running longer than this is cancelled |
+
+## Use it
+
+Open a **second** PowerShell window. The examples use port 7000. Change it if you used another port.
+
+Check the server is up:
+
+```
+Invoke-RestMethod http://localhost:7000/healthz
+```
+
+Start a test run. The server answers right away with a job ID:
+
+```
+Invoke-RestMethod -Method Post -Uri http://localhost:7000/test -ContentType "application/json" -Body '{"type":"instance","url":"http://localhost:7000/nothing-here"}'
+```
+
+`type` must be `instance`. `url` must be a full http or https URL. A bad request returns HTTP 400 with the list of problems.
+
+Read the result of a job (use the job ID from the last step):
+
+```
+Invoke-RestMethod http://localhost:7000/test/1 | ConvertTo-Json -Depth 5
+```
+
+Example answer:
+
+```json
+{
+  "job_id": 1,
+  "state": "completed",
+  "tests": [
+    { "test-name": "url_reachable", "status": "PASS", "createdAt": "2026-11-30T09:26:10.879Z", "updatedAt": "2026-11-30T09:26:11.93Z" },
+    { "test-name": "good_status", "status": "FAIL", "message": "expected status 200, got 404", "createdAt": "2026-11-30T09:26:10.879Z", "updatedAt": "2026-11-30T09:26:12.953Z" },
+    { "test-name": "answers_fast", "status": "PASS", "createdAt": "2026-11-30T09:26:10.879Z", "updatedAt": "2026-11-30T09:26:13.969Z" },
+    { "test-name": "panics", "status": "ERROR", "message": "panic: assignment to entry in nil map", "createdAt": "2026-11-30T09:26:10.879Z", "updatedAt": "2026-11-30T09:26:13.987Z" }
+  ]
+}
+```
+
+All times are UTC. `createdAt` is when the job started. `updatedAt` changes when that test finishes.
+
+## Watch it live in the terminal
+
+The tests against your own server finish in milliseconds, so there is nothing to watch. Use a slow server that waits 1 second per request and always answers 404.
+
+**Window 3:** run this and leave it open:
+
+```
+$l = New-Object System.Net.HttpListener; $l.Prefixes.Add("http://127.0.0.1:9000/"); $l.Start(); while ($true) { $c = $l.GetContext(); Start-Sleep -Seconds 1; $c.Response.StatusCode = 404; $c.Response.Close() }
+```
+
+**Window 2:** start a job and watch it in one command (run both parts together so the watch starts straight away):
+
+```
+$id = (Invoke-RestMethod -Method Post -Uri http://localhost:7000/test -ContentType "application/json" -Body '{"type":"instance","url":"http://127.0.0.1:9000/"}').job_id; 1..16 | % { $r = Invoke-RestMethod http://localhost:7000/test/$id; "$($r.state)  " + (($r.tests | % { "$($_.'test-name')=$($_.status)" }) -join "  "); Start-Sleep -Milliseconds 250 }
+```
+
+You will see output like this:
+
+```
+running  url_reachable=RUNNING  good_status=PENDING  answers_fast=PENDING  panics=PENDING
+running  url_reachable=PASS  good_status=RUNNING  answers_fast=PENDING  panics=PENDING
+running  url_reachable=PASS  good_status=FAIL  answers_fast=RUNNING  panics=PENDING
+running  url_reachable=PASS  good_status=FAIL  answers_fast=PASS  panics=ERROR
+completed  url_reachable=PASS  good_status=FAIL  answers_fast=PASS  panics=ERROR
+```
+
+## Run the automated tests
+
+Docker must be running. The tests start their own Postgres.
+
+```
+go test ./...
+```
+
+## Folders
+
+```
+main.go                       starts everything (config, database, River, HTTP server)
+internal/config              reads settings from environment variables
+internal/api                 HTTP routes, handlers, logging and panic recovery
+internal/instancetests       the instance tests and the River job that runs them
+internal/livestatus          runs tests one by one and saves the live status JSON
+internal/testdb              starts Postgres in Docker for the tests
+```
+
+To add a new test, add it to the `Checks` list in `internal/instancetests/instancetests.go`. Return `livestatus.Failf(...)` for a `FAIL`. Any other error, or a panic, becomes `ERROR`.
