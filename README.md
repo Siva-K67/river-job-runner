@@ -47,7 +47,7 @@ Leave this window open. It prints one line each time a test status changes. Stop
 
 ### Settings
 
-All settings are environment variables. All are optional.
+All settings are environment variables. All are optional. See [.env.example](.env.example) for the list with defaults. The server does not read that file by itself, so set values in your terminal as shown above.
 
 | Variable | Default | Meaning |
 |---|---|---|
