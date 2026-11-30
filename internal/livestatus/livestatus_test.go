@@ -24,7 +24,7 @@ func TestOutcome(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			status, message := outcome(context.Background(), Check{Name: tc.name, Run: tc.run})
+			status, message := outcome(context.Background(), Check{Name: tc.name, Test: TestFunc(tc.run)})
 			if status != tc.wantStatus || message != tc.wantMessage {
 				t.Errorf("got %s %q, want %s %q", status, message, tc.wantStatus, tc.wantMessage)
 			}

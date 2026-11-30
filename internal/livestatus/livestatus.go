@@ -36,11 +36,21 @@ const (
 	StatusError   = "ERROR"
 )
 
-// Check is one test inside the job. Return nil for PASS, Failf(...) for FAIL,
-// or any other error (or a panic) for ERROR.
+// Test is anything that can run against the target. Return nil for PASS,
+// Failf(...) for FAIL, or any other error (or a panic) for ERROR.
+type Test interface {
+	Run(ctx context.Context) error
+}
+
+// TestFunc lets a plain function be used as a Test, like http.HandlerFunc.
+type TestFunc func(ctx context.Context) error
+
+func (f TestFunc) Run(ctx context.Context) error { return f(ctx) }
+
+// Check is one named test inside the job.
 type Check struct {
 	Name string
-	Run  func(ctx context.Context) error
+	Test Test
 }
 
 // failure is the error type behind Failf.
@@ -115,7 +125,7 @@ func outcome(ctx context.Context, c Check) (status, message string) {
 			status, message = StatusError, fmt.Sprintf("panic: %v", v)
 		}
 	}()
-	err := c.Run(ctx)
+	err := c.Test.Run(ctx)
 	var f *failure
 	switch {
 	case err == nil:
