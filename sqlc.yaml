@@ -1,7 +1,7 @@
 version: "2"
 sql:
   - engine: postgresql
-    # One .sql file per concept, e.g. db/queries/instance_test.sql. All of them
+    # One .sql file per concept, e.g. db/queries/instance_test_run.sql. All of them
     # generate into the single package internal/db/sqlc.
     queries: db/queries
     schema: db/migrations

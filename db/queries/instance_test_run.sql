@@ -1,9 +1,9 @@
--- name: CreateInstanceTest :one
-INSERT INTO instance_tests (user_id, url, instance_type, job_id, status)
+-- name: CreateInstanceTestRun :one
+INSERT INTO instance_test_runs (user_id, url, instance_type, job_id, status)
 VALUES ($1, $2, $3, $4, $5)
 RETURNING id, user_id, url, instance_type, job_id, status, report, created_at, updated_at;
 
--- name: GetInstanceTest :one
+-- name: GetInstanceTestRun :one
 SELECT id, user_id, url, instance_type, job_id, status, report, created_at, updated_at
-FROM instance_tests
+FROM instance_test_runs
 WHERE id = $1;

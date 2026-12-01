@@ -137,7 +137,7 @@ func TestPostTestSavesRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	row, err := sqlc.New(pool).GetInstanceTest(context.Background(), out.ID)
+	row, err := sqlc.New(pool).GetInstanceTestRun(context.Background(), out.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

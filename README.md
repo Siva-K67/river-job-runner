@@ -41,7 +41,7 @@ go install github.com/pressly/goose/v3/cmd/goose@v3.29.0
 go install github.com/sqlc-dev/sqlc/cmd/sqlc@latest
 ```
 
-Create the `instance_tests` table:
+Create the `instance_test_runs` table:
 
 ```
 goose -dir db/migrations postgres "postgres://postgres:river@localhost:5434/river" up
@@ -84,7 +84,7 @@ Check the server is up:
 Invoke-RestMethod http://localhost:7000/healthz
 ```
 
-Start a test run. The caller is identified by the `x-dhruva-user-id` header. The server saves a row in `instance_tests`, queues the job, and answers right away with the row (`id`, `url`, `instance_type`, `status`, `job_id`, `created_at`, `updated_at`):
+Start a test run. The caller is identified by the `x-dhruva-user-id` header. The server saves a row in `instance_test_runs`, queues the job, and answers right away with the row (`id`, `url`, `instance_type`, `status`, `job_id`, `created_at`, `updated_at`):
 
 ```
 Invoke-RestMethod -Method Post -Uri http://localhost:7000/test -ContentType "application/json" -Headers @{"x-dhruva-user-id"="0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d"} -Body '{"type":"instance","url":"http://localhost:7000/nothing-here","instance_type":"AIU"}'
@@ -163,4 +163,4 @@ db/migrations                goose migration files
 db/queries                   SQL queries that sqlc turns into Go code
 ```
 
-To add a new test, add it to the `Checks` list in `internal/instancetests/instancetests.go`. Return `livestatus.Failf(...)` for a `FAIL`. Any other error, or a panic, becomes `ERROR`.
+To add a new test, write a function in `internal/instancetests/tests.go` that returns `livestatus.NewTest("name", func...)`, and add it to the `Tests` list in `internal/instancetests/instancetests.go`. Return `livestatus.Failf(...)` for a `FAIL`. Any other error, or a panic, becomes `ERROR`.

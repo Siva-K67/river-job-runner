@@ -67,7 +67,7 @@ type testResponse struct {
 }
 
 // handleTest queues one River job that runs all instance tests against the URL
-// and saves a row for it in instance_tests.
+// and saves a row for it in instance_test_runs.
 func handleTest(logger *slog.Logger, pool *pgxpool.Pool, riverClient *river.Client[pgx.Tx]) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req testRequest
@@ -101,20 +101,20 @@ func handleTest(logger *slog.Logger, pool *pgxpool.Pool, riverClient *river.Clie
 	}
 }
 
-// createTest queues the River job and saves the instance_tests row in one
+// createTest queues the River job and saves the instance_test_runs row in one
 // transaction, so a job never exists without its row.
-func createTest(ctx context.Context, pool *pgxpool.Pool, riverClient *river.Client[pgx.Tx], userID uuid.UUID, req testRequest) (sqlc.InstanceTest, error) {
+func createTest(ctx context.Context, pool *pgxpool.Pool, riverClient *river.Client[pgx.Tx], userID uuid.UUID, req testRequest) (sqlc.InstanceTestRun, error) {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
-		return sqlc.InstanceTest{}, fmt.Errorf("begin transaction: %w", err)
+		return sqlc.InstanceTestRun{}, fmt.Errorf("begin transaction: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op after a successful commit
 
 	res, err := riverClient.InsertTx(ctx, tx, instancetests.Args{URL: req.URL}, nil)
 	if err != nil {
-		return sqlc.InstanceTest{}, fmt.Errorf("queue job: %w", err)
+		return sqlc.InstanceTestRun{}, fmt.Errorf("queue job: %w", err)
 	}
-	row, err := sqlc.New(tx).CreateInstanceTest(ctx, sqlc.CreateInstanceTestParams{
+	row, err := sqlc.New(tx).CreateInstanceTestRun(ctx, sqlc.CreateInstanceTestRunParams{
 		UserID:       userID,
 		Url:          req.URL,
 		InstanceType: req.InstanceType,
@@ -122,10 +122,10 @@ func createTest(ctx context.Context, pool *pgxpool.Pool, riverClient *river.Clie
 		Status:       "queued",
 	})
 	if err != nil {
-		return sqlc.InstanceTest{}, fmt.Errorf("save instance test: %w", err)
+		return sqlc.InstanceTestRun{}, fmt.Errorf("save instance test: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return sqlc.InstanceTest{}, fmt.Errorf("commit: %w", err)
+		return sqlc.InstanceTestRun{}, fmt.Errorf("commit: %w", err)
 	}
 	return row, nil
 }

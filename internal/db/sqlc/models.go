@@ -10,7 +10,7 @@ import (
 	"github.com/google/uuid"
 )
 
-type InstanceTest struct {
+type InstanceTestRun struct {
 	ID           uuid.UUID
 	UserID       uuid.UUID
 	Url          string
