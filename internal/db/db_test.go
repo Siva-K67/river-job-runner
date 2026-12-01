@@ -1,0 +1,82 @@
+package db_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"cm-river-test/internal/db/sqlc"
+	"cm-river-test/internal/testdb"
+)
+
+func TestMain(m *testing.M) { testdb.Run(m) }
+
+func newPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	pool, err := pgxpool.New(context.Background(), testdb.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}
+
+func TestCreateAndGetInstanceTest(t *testing.T) {
+	ctx := context.Background()
+	q := sqlc.New(newPool(t))
+
+	user := uuid.New()
+	created, err := q.CreateInstanceTest(ctx, sqlc.CreateInstanceTestParams{
+		UserID: user, Url: "http://example.test", InstanceType: "AIU", JobID: 101, Status: "queued",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.ID == uuid.Nil || created.CreatedAt.IsZero() || created.UpdatedAt.IsZero() {
+		t.Fatalf("id and times must be filled in: %+v", created)
+	}
+	if created.ID.Version() != 7 {
+		t.Errorf("id should be a UUIDv7, got version %d", created.ID.Version())
+	}
+	if created.Report != nil {
+		t.Errorf("report should start empty, got %s", created.Report)
+	}
+
+	got, err := q.GetInstanceTest(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.UserID != user || got.Url != "http://example.test" || got.InstanceType != "AIU" || got.JobID != 101 || got.Status != "queued" {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestInstanceTestsRejectsBadValues(t *testing.T) {
+	ctx := context.Background()
+	q := sqlc.New(newPool(t))
+
+	base := sqlc.CreateInstanceTestParams{UserID: uuid.New(), Url: "http://example.test", InstanceType: "AIP", JobID: 201, Status: "started"}
+
+	badType := base
+	badType.InstanceType = "XYZ"
+	badType.JobID = 202
+	if _, err := q.CreateInstanceTest(ctx, badType); err == nil {
+		t.Error("instance_type XYZ should be rejected")
+	}
+
+	badStatus := base
+	badStatus.Status = "done"
+	badStatus.JobID = 203
+	if _, err := q.CreateInstanceTest(ctx, badStatus); err == nil {
+		t.Error("status done should be rejected")
+	}
+
+	if _, err := q.CreateInstanceTest(ctx, base); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.CreateInstanceTest(ctx, base); err == nil {
+		t.Error("the same job_id twice should be rejected")
+	}
+}

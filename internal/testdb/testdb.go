@@ -3,11 +3,16 @@ package testdb
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -16,12 +21,12 @@ import (
 // URL is the connection string of the database started by Run.
 var URL string
 
-// Run starts Postgres, runs the tests, then stops Postgres. Call it from TestMain:
+// Run starts Postgres, applies the goose migrations, runs the tests, then stops Postgres. Call it from TestMain:
 //
 //	func TestMain(m *testing.M) { testdb.Run(m) }
 func Run(m *testing.M) {
 	ctx := context.Background()
-	ctr, err := postgres.Run(ctx, "postgres:16-alpine",
+	ctr, err := postgres.Run(ctx, "postgres:18-alpine",
 		postgres.WithDatabase("river"),
 		postgres.WithUsername("postgres"),
 		postgres.WithPassword("river"),
@@ -38,7 +43,24 @@ func Run(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "cannot get database URL: %v\n", err)
 		os.Exit(1)
 	}
+	if err := migrate(URL); err != nil {
+		fmt.Fprintf(os.Stderr, "cannot apply migrations: %v\n", err)
+		os.Exit(1)
+	}
 	code := m.Run()
 	_ = ctr.Terminate(ctx)
 	os.Exit(code)
+}
+
+// migrate applies every file in db/migrations to the database at url.
+func migrate(url string) error {
+	_, file, _, _ := runtime.Caller(0)
+	dir := filepath.Join(filepath.Dir(file), "..", "..", "db", "migrations")
+
+	conn, err := sql.Open("pgx", url)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	return goose.Up(conn, dir)
 }

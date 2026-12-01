@@ -1,0 +1,21 @@
+version: "2"
+sql:
+  - engine: postgresql
+    # One .sql file per concept, e.g. db/queries/instance_test.sql. All of them
+    # generate into the single package internal/db/sqlc.
+    queries: db/queries
+    schema: db/migrations
+    gen:
+      go:
+        package: sqlc
+        out: internal/db/sqlc
+        sql_package: pgx/v5
+        overrides:
+          - db_type: uuid
+            go_type:
+              import: github.com/google/uuid
+              type: UUID
+          - db_type: timestamptz
+            go_type:
+              import: time
+              type: Time
