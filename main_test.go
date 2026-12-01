@@ -93,10 +93,13 @@ func TestPostTestValidation(t *testing.T) {
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", resp.StatusCode)
 	}
-	var problems map[string]string
-	if err := json.Unmarshal(body, &problems); err != nil {
+	var env struct {
+		Context map[string]string `json:"context"`
+	}
+	if err := json.Unmarshal(body, &env); err != nil {
 		t.Fatal(err)
 	}
+	problems := env.Context
 	for _, field := range []string{"type", "url", "instance_type", "x-dhruva-user-id"} {
 		if problems[field] == "" {
 			t.Errorf("want a problem for %s, got %v", field, problems)
@@ -124,7 +127,7 @@ func TestPostTestSavesRow(t *testing.T) {
 		CreatedAt    time.Time `json:"created_at"`
 		UpdatedAt    time.Time `json:"updated_at"`
 	}
-	if err := json.Unmarshal(body, &out); err != nil {
+	if err := json.Unmarshal(results(t, body), &out); err != nil {
 		t.Fatal(err)
 	}
 	if out.ID.Version() != 7 || out.URL != "http://127.0.0.1:1" || out.InstanceType != "AIP" ||
@@ -192,7 +195,7 @@ func startRun(t *testing.T, base, url string) uuid.UUID {
 		t.Fatalf("POST status = %d, want 202: %s", resp.StatusCode, body)
 	}
 	var out runResponse
-	if err := json.Unmarshal(body, &out); err != nil {
+	if err := json.Unmarshal(results(t, body), &out); err != nil {
 		t.Fatal(err)
 	}
 	return out.ID
@@ -209,7 +212,7 @@ func waitForRun(t *testing.T, base string, id uuid.UUID) runResponse {
 			t.Fatalf("GET status = %d: %s", resp.StatusCode, body)
 		}
 		got = runResponse{}
-		if err := json.Unmarshal(body, &got); err != nil {
+		if err := json.Unmarshal(results(t, body), &got); err != nil {
 			t.Fatal(err)
 		}
 		switch got.Status {
@@ -316,4 +319,20 @@ func TestUnreachableURLFailsEveryTest(t *testing.T) {
 			t.Errorf("test %s has bad times: %v %v", tc.Name, tc.CreatedAt, tc.UpdatedAt)
 		}
 	}
+}
+
+// results returns the "results" part of a success envelope.
+func results(t *testing.T, body []byte) []byte {
+	t.Helper()
+	var env struct {
+		Type    string          `json:"type"`
+		Results json.RawMessage `json:"results"`
+	}
+	if err := json.Unmarshal(body, &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Type != "urn:dhruva:river:Success" {
+		t.Fatalf("type = %q, want urn:dhruva:river:Success: %s", env.Type, body)
+	}
+	return env.Results
 }

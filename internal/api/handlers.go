@@ -15,13 +15,15 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
+	"github.com/DHRUVA-DPI/dan-common/response"
+
 	"cm-river-test/internal/db/sqlc"
 	"cm-river-test/internal/instancetests"
 )
 
 func handleHealthz() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		_ = writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		response.WriteSuccess(w, http.StatusOK, response.TitleSuccess, map[string]string{"status": "ok"})
 	}
 }
 
@@ -86,12 +88,12 @@ func handleTest(logger *slog.Logger, pool *pgxpool.Pool, riverClient *river.Clie
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req testRequest
 		if err := readJSON(r, &req); err != nil {
-			_ = writeJSON(w, http.StatusBadRequest, map[string]string{"body": "must be valid JSON with type, url and instance_type"})
+			response.WriteProblem(w, response.BadRequest, "body must be valid JSON with type, url and instance_type")
 			return
 		}
 		req.UserID = r.Header.Get(userIDHeader)
 		if problems := req.Valid(); len(problems) > 0 {
-			_ = writeJSON(w, http.StatusBadRequest, problems)
+			response.WriteProblemContext(w, response.BadRequest, "the request is not valid", problems)
 			return
 		}
 		userID, _ := uuid.Parse(req.UserID) // already checked by Valid
@@ -99,11 +101,11 @@ func handleTest(logger *slog.Logger, pool *pgxpool.Pool, riverClient *river.Clie
 		row, err := createTest(r.Context(), pool, riverClient, userID, req)
 		if err != nil {
 			logger.Error("create test failed", "err", err, "url", req.URL, "user_id", userID)
-			http.Error(w, "could not start tests", http.StatusInternalServerError)
+			response.WriteInternalError(w, nil)
 			return
 		}
 		logger.Info("tests enqueued", "id", row.ID, "job_id", row.JobID, "url", req.URL, "user_id", userID)
-		_ = writeJSON(w, http.StatusAccepted, newTestResponse(row))
+		response.WriteSuccess(w, http.StatusAccepted, response.TitleSuccess, newTestResponse(row))
 	}
 }
 
@@ -145,7 +147,7 @@ func handleTestStatus(logger *slog.Logger, pool *pgxpool.Pool, riverClient *rive
 		ctx := r.Context()
 		userID, err := uuid.Parse(r.Header.Get(userIDHeader))
 		if err != nil {
-			_ = writeJSON(w, http.StatusBadRequest, map[string]string{userIDHeader: "header must be a valid UUID"})
+			response.WriteProblemContext(w, response.BadRequest, "the request is not valid", map[string]string{userIDHeader: "header must be a valid UUID"})
 			return
 		}
 		id, err := uuid.Parse(r.PathValue("id"))
@@ -161,20 +163,20 @@ func handleTestStatus(logger *slog.Logger, pool *pgxpool.Pool, riverClient *rive
 		}
 		if err != nil {
 			logger.Error("get test run failed", "err", err, "id", id)
-			http.Error(w, "could not read test run", http.StatusInternalServerError)
+			response.WriteInternalError(w, nil)
 			return
 		}
 
 		job, err := riverClient.JobGet(ctx, row.JobID)
 		if err != nil {
 			logger.Error("get river job failed", "err", err, "id", id, "job_id", row.JobID)
-			http.Error(w, "could not read test run", http.StatusInternalServerError)
+			response.WriteInternalError(w, nil)
 			return
 		}
 		report, tests, err := readReport(job.Metadata)
 		if err != nil {
 			logger.Error("read report failed", "err", err, "id", id, "job_id", row.JobID)
-			http.Error(w, "could not read test run", http.StatusInternalServerError)
+			response.WriteInternalError(w, nil)
 			return
 		}
 		row, err = q.UpdateInstanceTestRun(ctx, sqlc.UpdateInstanceTestRunParams{
@@ -184,13 +186,13 @@ func handleTestStatus(logger *slog.Logger, pool *pgxpool.Pool, riverClient *rive
 		})
 		if err != nil {
 			logger.Error("update test run failed", "err", err, "id", id)
-			http.Error(w, "could not read test run", http.StatusInternalServerError)
+			response.WriteInternalError(w, nil)
 			return
 		}
-		_ = writeJSON(w, http.StatusOK, newTestResponse(row))
+		response.WriteSuccess(w, http.StatusOK, response.TitleSuccess, newTestResponse(row))
 	}
 }
 
 func writeNotFound(w http.ResponseWriter) {
-	_ = writeJSON(w, http.StatusNotFound, map[string]string{"error": "test run not found"})
+	response.WriteProblem(w, response.NotFound, "test run not found")
 }

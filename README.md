@@ -84,13 +84,15 @@ Check the server is up:
 Invoke-RestMethod http://localhost:7000/healthz
 ```
 
-Start a test run. The caller is identified by the `x-dhruva-user-id` header. The server saves a row in `instance_test_runs`, queues the job, and answers right away with the row (`id`, `url`, `instance_type`, `status`, `job_id`, `created_at`, `updated_at`):
+Start a test run. The caller is identified by the `x-dhruva-user-id` header. The server saves a row in `instance_test_runs`, queues the job, and answers right away with the row inside `results` (`id`, `url`, `instance_type`, `status`, `job_id`, `created_at`, `updated_at`):
 
 ```
 Invoke-RestMethod -Method Post -Uri http://localhost:7000/test -ContentType "application/json" -Headers @{"x-dhruva-user-id"="0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d"} -Body '{"type":"instance","url":"http://localhost:7000/nothing-here","instance_type":"AIU"}'
 ```
 
-`type` must be `instance`. `url` must be a full http or https URL. `instance_type` must be `AIU` or `AIP`. The header must be a valid UUID. A bad request returns HTTP 400 with the list of problems.
+`type` must be `instance`. `url` must be a full http or https URL. `instance_type` must be `AIU` or `AIP`. The header must be a valid UUID. A bad request returns HTTP 400. The list of problems, keyed by field name, is in `context`.
+
+Every answer, success or error, uses the shared envelope from `dan-common`: success has `type`, `title` and `results`; errors have `type`, `title`, `detail` and sometimes `context`.
 
 Read a run (use the `id` from the last step, and the same header). Each call asks River for the latest job state and test results, saves them on the row, and returns them:
 
@@ -102,25 +104,29 @@ Example answer:
 
 ```json
 {
-  "id": "0192f5a1-2b3c-7d4e-8f5a-6b7c8d9e0f1a",
-  "url": "http://localhost:7000/nothing-here",
-  "instance_type": "AIU",
-  "status": "error",
-  "job_id": 1,
-  "created_at": "2026-11-30T09:26:10.8Z",
-  "updated_at": "2026-11-30T09:26:13.99Z",
-  "report": {
-    "tests": [
-      { "test-name": "url_reachable", "status": "PASS", "createdAt": "2026-11-30T09:26:10.879Z", "updatedAt": "2026-11-30T09:26:11.93Z" },
-      { "test-name": "good_status", "status": "FAIL", "message": "expected status 200, got 404", "createdAt": "2026-11-30T09:26:10.879Z", "updatedAt": "2026-11-30T09:26:12.953Z" },
-      { "test-name": "answers_fast", "status": "PASS", "createdAt": "2026-11-30T09:26:10.879Z", "updatedAt": "2026-11-30T09:26:13.969Z" },
-      { "test-name": "panics", "status": "ERROR", "message": "panic: assignment to entry in nil map", "createdAt": "2026-11-30T09:26:10.879Z", "updatedAt": "2026-11-30T09:26:13.987Z" }
-    ]
+  "type": "urn:dhruva:river:Success",
+  "title": "Success",
+  "results": {
+    "id": "0192f5a1-2b3c-7d4e-8f5a-6b7c8d9e0f1a",
+    "url": "http://localhost:7000/nothing-here",
+    "instance_type": "AIU",
+    "status": "error",
+    "job_id": 1,
+    "created_at": "2026-11-30T09:26:10.8Z",
+    "updated_at": "2026-11-30T09:26:13.99Z",
+    "report": {
+      "tests": [
+        { "test-name": "url_reachable", "status": "PASS", "createdAt": "2026-11-30T09:26:10.879Z", "updatedAt": "2026-11-30T09:26:11.93Z" },
+        { "test-name": "good_status", "status": "FAIL", "message": "expected status 200, got 404", "createdAt": "2026-11-30T09:26:10.879Z", "updatedAt": "2026-11-30T09:26:12.953Z" },
+        { "test-name": "answers_fast", "status": "PASS", "createdAt": "2026-11-30T09:26:10.879Z", "updatedAt": "2026-11-30T09:26:13.969Z" },
+        { "test-name": "panics", "status": "ERROR", "message": "panic: assignment to entry in nil map", "createdAt": "2026-11-30T09:26:10.879Z", "updatedAt": "2026-11-30T09:26:13.987Z" }
+      ]
+    }
   }
 }
 ```
 
-A run that does not exist, or that belongs to another user, returns 404. A missing or invalid header returns 400. All times are UTC.
+A run that does not exist, or that belongs to another user, returns 404 (`urn:dhruva:river:NotFound`). A missing or invalid header returns 400. All times are UTC.
 
 The run `status` is one of:
 
@@ -150,7 +156,7 @@ $l = New-Object System.Net.HttpListener; $l.Prefixes.Add("http://127.0.0.1:9000/
 **Window 2:** start a job and watch it in one command (run both parts together so the watch starts straight away):
 
 ```
-$h = @{"x-dhruva-user-id"="0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d"}; $id = (Invoke-RestMethod -Method Post -Uri http://localhost:7000/test -ContentType "application/json" -Headers $h -Body '{"type":"instance","url":"http://127.0.0.1:9000/","instance_type":"AIU"}').id; 1..16 | % { $r = Invoke-RestMethod http://localhost:7000/test/$id -Headers $h; "$($r.status)  " + (($r.report.tests | % { "$($_.'test-name')=$($_.status)" }) -join "  "); Start-Sleep -Milliseconds 250 }
+$h = @{"x-dhruva-user-id"="0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d"}; $id = (Invoke-RestMethod -Method Post -Uri http://localhost:7000/test -ContentType "application/json" -Headers $h -Body '{"type":"instance","url":"http://127.0.0.1:9000/","instance_type":"AIU"}').results.id; 1..16 | % { $r = Invoke-RestMethod http://localhost:7000/test/$id -Headers $h; "$($r.results.status)  " + (($r.results.report.tests | % { "$($_.'test-name')=$($_.status)" }) -join "  "); Start-Sleep -Milliseconds 250 }
 ```
 
 You will see output like this:

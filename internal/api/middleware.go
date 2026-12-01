@@ -1,6 +1,7 @@
 package api
 
 import (
+	"github.com/DHRUVA-DPI/dan-common/response"
 	"log/slog"
 	"net/http"
 	"time"
@@ -32,7 +33,7 @@ func recoverPanics(logger *slog.Logger, next http.Handler) http.Handler {
 		defer func() {
 			if v := recover(); v != nil {
 				logger.Error("panic in handler", "panic", v, "method", r.Method, "path", r.URL.Path)
-				http.Error(w, "internal server error", http.StatusInternalServerError)
+				response.WriteInternalError(w, nil)
 			}
 		}()
 		next.ServeHTTP(w, r)

@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"time"
 
+	"github.com/DHRUVA-DPI/dan-common/response"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
@@ -36,6 +37,7 @@ func run(ctx context.Context, _ []string, getenv func(string) string, _, stderr 
 		return err
 	}
 	logger := slog.New(slog.NewTextHandler(stderr, nil))
+	response.SetComponent("river")
 
 	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
 	if err != nil {
