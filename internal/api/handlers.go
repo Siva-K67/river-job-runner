@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -64,6 +63,21 @@ type testResponse struct {
 	JobID        int64     `json:"job_id"`
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
+	// Report is the live test results. Empty until the first GET saves it.
+	Report json.RawMessage `json:"report,omitempty"`
+}
+
+func newTestResponse(row sqlc.InstanceTestRun) testResponse {
+	return testResponse{
+		ID:           row.ID,
+		URL:          row.Url,
+		InstanceType: row.InstanceType,
+		Status:       row.Status,
+		JobID:        row.JobID,
+		CreatedAt:    row.CreatedAt,
+		UpdatedAt:    row.UpdatedAt,
+		Report:       row.Report,
+	}
 }
 
 // handleTest queues one River job that runs all instance tests against the URL
@@ -89,15 +103,7 @@ func handleTest(logger *slog.Logger, pool *pgxpool.Pool, riverClient *river.Clie
 			return
 		}
 		logger.Info("tests enqueued", "id", row.ID, "job_id", row.JobID, "url", req.URL, "user_id", userID)
-		_ = writeJSON(w, http.StatusAccepted, testResponse{
-			ID:           row.ID,
-			URL:          row.Url,
-			InstanceType: row.InstanceType,
-			Status:       row.Status,
-			JobID:        row.JobID,
-			CreatedAt:    row.CreatedAt,
-			UpdatedAt:    row.UpdatedAt,
-		})
+		_ = writeJSON(w, http.StatusAccepted, newTestResponse(row))
 	}
 }
 
@@ -130,44 +136,61 @@ func createTest(ctx context.Context, pool *pgxpool.Pool, riverClient *river.Clie
 	return row, nil
 }
 
-// handleTestStatus returns the state of one job and its live per-test status.
-func handleTestStatus(logger *slog.Logger, riverClient *river.Client[pgx.Tx]) http.HandlerFunc {
+// handleTestStatus returns one run. It checks the run belongs to the caller,
+// reads the latest job state and results from River, saves them on the row,
+// and returns the updated row with its report.
+func handleTestStatus(logger *slog.Logger, pool *pgxpool.Pool, riverClient *river.Client[pgx.Tx]) http.HandlerFunc {
+	q := sqlc.New(pool)
 	return func(w http.ResponseWriter, r *http.Request) {
-		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		ctx := r.Context()
+		userID, err := uuid.Parse(r.Header.Get(userIDHeader))
 		if err != nil {
-			_ = writeJSON(w, http.StatusBadRequest, map[string]string{"id": "must be a number"})
+			_ = writeJSON(w, http.StatusBadRequest, map[string]string{userIDHeader: "header must be a valid UUID"})
 			return
 		}
-		job, err := riverClient.JobGet(r.Context(), id)
-		if errors.Is(err, river.ErrNotFound) || (err == nil && job.Kind != (instancetests.Args{}).Kind()) {
-			_ = writeJSON(w, http.StatusNotFound, map[string]string{"error": "test run not found"})
+		id, err := uuid.Parse(r.PathValue("id"))
+		if err != nil {
+			writeNotFound(w)
+			return
+		}
+
+		row, err := q.GetInstanceTestRun(ctx, id)
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && row.UserID != userID) {
+			writeNotFound(w) // same answer for an unknown id and another user's run
 			return
 		}
 		if err != nil {
-			logger.Error("get job failed", "err", err, "job_id", id)
+			logger.Error("get test run failed", "err", err, "id", id)
 			http.Error(w, "could not read test run", http.StatusInternalServerError)
 			return
 		}
 
-		// River keeps the status JSON in the job's metadata under "output".
-		var meta struct {
-			Output struct {
-				Tests json.RawMessage `json:"tests"`
-			} `json:"output"`
-		}
-		if err := json.Unmarshal(job.Metadata, &meta); err != nil {
-			logger.Error("read job metadata failed", "err", err, "job_id", id)
+		job, err := riverClient.JobGet(ctx, row.JobID)
+		if err != nil {
+			logger.Error("get river job failed", "err", err, "id", id, "job_id", row.JobID)
 			http.Error(w, "could not read test run", http.StatusInternalServerError)
 			return
 		}
-		tests := meta.Output.Tests
-		if tests == nil {
-			tests = json.RawMessage("[]") // job has not started yet
+		report, tests, err := readReport(job.Metadata)
+		if err != nil {
+			logger.Error("read report failed", "err", err, "id", id, "job_id", row.JobID)
+			http.Error(w, "could not read test run", http.StatusInternalServerError)
+			return
 		}
-		_ = writeJSON(w, http.StatusOK, map[string]any{
-			"job_id": job.ID,
-			"state":  job.State,
-			"tests":  tests,
+		row, err = q.UpdateInstanceTestRun(ctx, sqlc.UpdateInstanceTestRunParams{
+			ID:     id,
+			Status: runStatus(job.State, tests),
+			Report: report,
 		})
+		if err != nil {
+			logger.Error("update test run failed", "err", err, "id", id)
+			http.Error(w, "could not read test run", http.StatusInternalServerError)
+			return
+		}
+		_ = writeJSON(w, http.StatusOK, newTestResponse(row))
 	}
+}
+
+func writeNotFound(w http.ResponseWriter) {
+	_ = writeJSON(w, http.StatusNotFound, map[string]string{"error": "test run not found"})
 }

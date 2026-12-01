@@ -146,58 +146,97 @@ func TestPostTestSavesRow(t *testing.T) {
 	}
 }
 
-func TestPostTestRunsAllInstanceTests(t *testing.T) {
+// runResponse is the answer of POST /test and GET /test/{id}.
+type runResponse struct {
+	ID        uuid.UUID `json:"id"`
+	Status    string    `json:"status"`
+	JobID     int64     `json:"job_id"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Report    struct {
+		Tests []struct {
+			Name      string    `json:"test-name"`
+			Status    string    `json:"status"`
+			Message   string    `json:"message"`
+			CreatedAt time.Time `json:"createdAt"`
+			UpdatedAt time.Time `json:"updatedAt"`
+		} `json:"tests"`
+	} `json:"report"`
+}
+
+// getTestAs sends GET /test/{id} with the given x-dhruva-user-id header.
+func getTestAs(t *testing.T, base, id, user string) (*http.Response, []byte) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, base+"/test/"+id, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if user != "" {
+		req.Header.Set("x-dhruva-user-id", user)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var buf bytes.Buffer
+	buf.ReadFrom(resp.Body)
+	return resp, buf.Bytes()
+}
+
+// startRun posts a run for url as testUser and returns its id.
+func startRun(t *testing.T, base, url string) uuid.UUID {
+	t.Helper()
+	resp, body := postTest(t, base, fmt.Sprintf(`{"type":"instance","url":%q,"instance_type":"AIU"}`, url))
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("POST status = %d, want 202: %s", resp.StatusCode, body)
+	}
+	var out runResponse
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out.ID
+}
+
+// waitForRun polls GET /test/{id} until the run has finished.
+func waitForRun(t *testing.T, base string, id uuid.UUID) runResponse {
+	t.Helper()
+	var got runResponse
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		resp, body := getTestAs(t, base, id.String(), testUser)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET status = %d: %s", resp.StatusCode, body)
+		}
+		got = runResponse{}
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Fatal(err)
+		}
+		switch got.Status {
+		case "success", "failure", "error":
+			return got
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("run did not finish, last status = %s", got.Status)
+	return got
+}
+
+func TestGetTestRunsAllInstanceTests(t *testing.T) {
 	base := startServer(t)
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
 	defer target.Close()
 
-	resp, body := postTest(t, base, fmt.Sprintf(`{"type":"instance","url":%q,"instance_type":"AIU"}`, target.URL))
-	if resp.StatusCode != http.StatusAccepted {
-		t.Fatalf("status = %d, want 202: %s", resp.StatusCode, body)
-	}
-	var out struct {
-		JobID int64 `json:"job_id"`
-	}
-	if err := json.Unmarshal(body, &out); err != nil {
-		t.Fatal(err)
-	}
+	got := waitForRun(t, base, startRun(t, base, target.URL))
 
-	var state string
-	var tests []struct {
-		Name   string `json:"test-name"`
-		Status string `json:"status"`
+	// The panics test always errors, so the whole run is "error".
+	if got.Status != "error" {
+		t.Errorf("run status = %s, want error", got.Status)
 	}
-	deadline := time.Now().Add(20 * time.Second)
-	for time.Now().Before(deadline) {
-		r, err := http.Get(fmt.Sprintf("%s/test/%d", base, out.JobID))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var got struct {
-			State string `json:"state"`
-			Tests []struct {
-				Name   string `json:"test-name"`
-				Status string `json:"status"`
-			} `json:"tests"`
-		}
-		err = json.NewDecoder(r.Body).Decode(&got)
-		r.Body.Close()
-		if err != nil || r.StatusCode != http.StatusOK {
-			t.Fatalf("GET status = %d, err = %v", r.StatusCode, err)
-		}
-		state, tests = got.State, got.Tests
-		if state == "completed" {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
+	if len(got.Report.Tests) != 4 {
+		t.Fatalf("got %d tests, want 4", len(got.Report.Tests))
 	}
-	if state != "completed" {
-		t.Fatalf("job state = %s, want completed", state)
-	}
-	if len(tests) != 4 {
-		t.Fatalf("got %d tests, want 4", len(tests))
-	}
-	for _, tc := range tests {
+	for _, tc := range got.Report.Tests {
 		want := "PASS"
 		if tc.Name == "panics" {
 			want = "ERROR" // this test panics on purpose
@@ -206,55 +245,63 @@ func TestPostTestRunsAllInstanceTests(t *testing.T) {
 			t.Errorf("test %s = %s, want %s", tc.Name, tc.Status, want)
 		}
 	}
+	if got.UpdatedAt.Before(got.CreatedAt) {
+		t.Errorf("updated_at %v is before created_at %v", got.UpdatedAt, got.CreatedAt)
+	}
+
+	// The status and report are saved on the row.
+	pool, err := pgxpool.New(context.Background(), testdb.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	row, err := sqlc.New(pool).GetInstanceTestRun(context.Background(), got.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Status != "error" || len(row.Report) == 0 {
+		t.Errorf("saved row: status = %s, report = %s", row.Status, row.Report)
+	}
+
+	// Asking again changes nothing, so updated_at must not move.
+	again := waitForRun(t, base, got.ID)
+	if !again.UpdatedAt.Equal(got.UpdatedAt) {
+		t.Errorf("updated_at moved from %v to %v with no change", got.UpdatedAt, again.UpdatedAt)
+	}
 }
 
 func TestGetTestNotFound(t *testing.T) {
 	base := startServer(t)
-	for path, want := range map[string]int{"/test/999999": http.StatusNotFound, "/test/abc": http.StatusBadRequest} {
-		resp, err := http.Get(base + path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode != want {
-			t.Errorf("GET %s = %d, want %d", path, resp.StatusCode, want)
+	id := startRun(t, base, "http://127.0.0.1:1")
+	other := "0192f5a0-0000-7000-8000-000000000001"
+
+	cases := []struct {
+		name, id, user string
+		want           int
+	}{
+		{"unknown id", uuid.NewString(), testUser, http.StatusNotFound},
+		{"id is not a uuid", "abc", testUser, http.StatusNotFound},
+		{"another user's run", id.String(), other, http.StatusNotFound},
+		{"missing header", id.String(), "", http.StatusBadRequest},
+		{"bad header", id.String(), "nope", http.StatusBadRequest},
+		{"the owner", id.String(), testUser, http.StatusOK},
+	}
+	for _, tc := range cases {
+		resp, body := getTestAs(t, base, tc.id, tc.user)
+		if resp.StatusCode != tc.want {
+			t.Errorf("%s: status = %d, want %d: %s", tc.name, resp.StatusCode, tc.want, body)
 		}
 	}
 }
 
 func TestUnreachableURLFailsEveryTest(t *testing.T) {
 	base := startServer(t)
-	_, body := postTest(t, base, `{"type":"instance","url":"http://127.0.0.1:1","instance_type":"AIU"}`)
-	var out struct {
-		JobID int64 `json:"job_id"`
+	got := waitForRun(t, base, startRun(t, base, "http://127.0.0.1:1"))
+
+	if got.Status != "error" || len(got.Report.Tests) != 4 {
+		t.Fatalf("status = %s, tests = %d", got.Status, len(got.Report.Tests))
 	}
-	if err := json.Unmarshal(body, &out); err != nil {
-		t.Fatal(err)
-	}
-	var got struct {
-		State string `json:"state"`
-		Tests []struct {
-			Name      string    `json:"test-name"`
-			Status    string    `json:"status"`
-			Message   string    `json:"message"`
-			CreatedAt time.Time `json:"createdAt"`
-			UpdatedAt time.Time `json:"updatedAt"`
-		} `json:"tests"`
-	}
-	deadline := time.Now().Add(20 * time.Second)
-	for got.State != "completed" && time.Now().Before(deadline) {
-		r, err := http.Get(fmt.Sprintf("%s/test/%d", base, out.JobID))
-		if err != nil {
-			t.Fatal(err)
-		}
-		json.NewDecoder(r.Body).Decode(&got)
-		r.Body.Close()
-		time.Sleep(100 * time.Millisecond)
-	}
-	if got.State != "completed" || len(got.Tests) != 4 {
-		t.Fatalf("state = %s, tests = %d", got.State, len(got.Tests))
-	}
-	for _, tc := range got.Tests {
+	for _, tc := range got.Report.Tests {
 		want := "FAIL"
 		if tc.Name == "panics" {
 			want = "ERROR"

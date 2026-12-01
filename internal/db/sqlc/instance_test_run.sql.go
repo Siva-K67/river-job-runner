@@ -70,3 +70,39 @@ func (q *Queries) GetInstanceTestRun(ctx context.Context, id uuid.UUID) (Instanc
 	)
 	return i, err
 }
+
+const updateInstanceTestRun = `-- name: UpdateInstanceTestRun :one
+UPDATE instance_test_runs
+SET status = $1,
+    report = $2::jsonb,
+    updated_at = CASE
+        WHEN status IS DISTINCT FROM $1 OR report IS DISTINCT FROM $2::jsonb THEN now()
+        ELSE updated_at
+    END
+WHERE id = $3
+RETURNING id, user_id, url, instance_type, job_id, status, report, created_at, updated_at
+`
+
+type UpdateInstanceTestRunParams struct {
+	Status string
+	Report []byte
+	ID     uuid.UUID
+}
+
+// updated_at only moves when the status or the report actually changed.
+func (q *Queries) UpdateInstanceTestRun(ctx context.Context, arg UpdateInstanceTestRunParams) (InstanceTestRun, error) {
+	row := q.db.QueryRow(ctx, updateInstanceTestRun, arg.Status, arg.Report, arg.ID)
+	var i InstanceTestRun
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Url,
+		&i.InstanceType,
+		&i.JobID,
+		&i.Status,
+		&i.Report,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}

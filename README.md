@@ -92,28 +92,50 @@ Invoke-RestMethod -Method Post -Uri http://localhost:7000/test -ContentType "app
 
 `type` must be `instance`. `url` must be a full http or https URL. `instance_type` must be `AIU` or `AIP`. The header must be a valid UUID. A bad request returns HTTP 400 with the list of problems.
 
-Read the result of a job (use the `job_id` from the last step):
+Read a run (use the `id` from the last step, and the same header). Each call asks River for the latest job state and test results, saves them on the row, and returns them:
 
 ```
-Invoke-RestMethod http://localhost:7000/test/1 | ConvertTo-Json -Depth 5
+Invoke-RestMethod http://localhost:7000/test/<id> -Headers @{"x-dhruva-user-id"="0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d"} | ConvertTo-Json -Depth 6
 ```
 
 Example answer:
 
 ```json
 {
+  "id": "0192f5a1-2b3c-7d4e-8f5a-6b7c8d9e0f1a",
+  "url": "http://localhost:7000/nothing-here",
+  "instance_type": "AIU",
+  "status": "error",
   "job_id": 1,
-  "state": "completed",
-  "tests": [
-    { "test-name": "url_reachable", "status": "PASS", "createdAt": "2026-11-30T09:26:10.879Z", "updatedAt": "2026-11-30T09:26:11.93Z" },
-    { "test-name": "good_status", "status": "FAIL", "message": "expected status 200, got 404", "createdAt": "2026-11-30T09:26:10.879Z", "updatedAt": "2026-11-30T09:26:12.953Z" },
-    { "test-name": "answers_fast", "status": "PASS", "createdAt": "2026-11-30T09:26:10.879Z", "updatedAt": "2026-11-30T09:26:13.969Z" },
-    { "test-name": "panics", "status": "ERROR", "message": "panic: assignment to entry in nil map", "createdAt": "2026-11-30T09:26:10.879Z", "updatedAt": "2026-11-30T09:26:13.987Z" }
-  ]
+  "created_at": "2026-11-30T09:26:10.8Z",
+  "updated_at": "2026-11-30T09:26:13.99Z",
+  "report": {
+    "tests": [
+      { "test-name": "url_reachable", "status": "PASS", "createdAt": "2026-11-30T09:26:10.879Z", "updatedAt": "2026-11-30T09:26:11.93Z" },
+      { "test-name": "good_status", "status": "FAIL", "message": "expected status 200, got 404", "createdAt": "2026-11-30T09:26:10.879Z", "updatedAt": "2026-11-30T09:26:12.953Z" },
+      { "test-name": "answers_fast", "status": "PASS", "createdAt": "2026-11-30T09:26:10.879Z", "updatedAt": "2026-11-30T09:26:13.969Z" },
+      { "test-name": "panics", "status": "ERROR", "message": "panic: assignment to entry in nil map", "createdAt": "2026-11-30T09:26:10.879Z", "updatedAt": "2026-11-30T09:26:13.987Z" }
+    ]
+  }
 }
 ```
 
-All times are UTC. `createdAt` is when the job started. `updatedAt` changes when that test finishes.
+A run that does not exist, or that belongs to another user, returns 404. A missing or invalid header returns 400. All times are UTC.
+
+The run `status` is one of:
+
+| Status | Meaning |
+|---|---|
+| `queued` | The job is waiting in the queue |
+| `started` | The job has begun but no test has started yet |
+| `running` | At least one test has started |
+| `success` | The job finished and every test passed |
+| `failure` | The job finished and at least one test failed (an assertion did not hold) |
+| `error` | The job finished and at least one test hit an unexpected error, or the job was cancelled or crashed. `error` wins over `failure`. |
+
+Each test inside `report` is `PENDING`, `RUNNING`, `PASS`, `FAIL` or `ERROR`. `createdAt` is when the job started, and `updatedAt` changes when that test finishes.
+
+The row is only updated when someone calls `GET /test/<id>`, so `status` and `report` are as fresh as the last call.
 
 ## Watch it live in the terminal
 
@@ -128,7 +150,7 @@ $l = New-Object System.Net.HttpListener; $l.Prefixes.Add("http://127.0.0.1:9000/
 **Window 2:** start a job and watch it in one command (run both parts together so the watch starts straight away):
 
 ```
-$id = (Invoke-RestMethod -Method Post -Uri http://localhost:7000/test -ContentType "application/json" -Headers @{"x-dhruva-user-id"="0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d"} -Body '{"type":"instance","url":"http://127.0.0.1:9000/","instance_type":"AIU"}').job_id; 1..16 | % { $r = Invoke-RestMethod http://localhost:7000/test/$id; "$($r.state)  " + (($r.tests | % { "$($_.'test-name')=$($_.status)" }) -join "  "); Start-Sleep -Milliseconds 250 }
+$h = @{"x-dhruva-user-id"="0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d"}; $id = (Invoke-RestMethod -Method Post -Uri http://localhost:7000/test -ContentType "application/json" -Headers $h -Body '{"type":"instance","url":"http://127.0.0.1:9000/","instance_type":"AIU"}').id; 1..16 | % { $r = Invoke-RestMethod http://localhost:7000/test/$id -Headers $h; "$($r.status)  " + (($r.report.tests | % { "$($_.'test-name')=$($_.status)" }) -join "  "); Start-Sleep -Milliseconds 250 }
 ```
 
 You will see output like this:
@@ -138,7 +160,7 @@ running  url_reachable=RUNNING  good_status=PENDING  answers_fast=PENDING  panic
 running  url_reachable=PASS  good_status=RUNNING  answers_fast=PENDING  panics=PENDING
 running  url_reachable=PASS  good_status=FAIL  answers_fast=RUNNING  panics=PENDING
 running  url_reachable=PASS  good_status=FAIL  answers_fast=PASS  panics=ERROR
-completed  url_reachable=PASS  good_status=FAIL  answers_fast=PASS  panics=ERROR
+error  url_reachable=PASS  good_status=FAIL  answers_fast=PASS  panics=ERROR
 ```
 
 ## Run the automated tests
