@@ -12,6 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"cm-river-test/internal/db/sqlc"
 	"cm-river-test/internal/testdb"
 )
 
@@ -54,9 +58,26 @@ func startServer(t *testing.T) string {
 	return ""
 }
 
+const testUser = "0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d"
+
+// postTest sends POST /test as testUser.
 func postTest(t *testing.T, base, body string) (*http.Response, []byte) {
 	t.Helper()
-	resp, err := http.Post(base+"/test", "application/json", strings.NewReader(body))
+	return postTestAs(t, base, testUser, body)
+}
+
+// postTestAs sends POST /test with the given x-dhruva-user-id header.
+func postTestAs(t *testing.T, base, user, body string) (*http.Response, []byte) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, base+"/test", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if user != "" {
+		req.Header.Set("x-dhruva-user-id", user)
+	}
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +89,7 @@ func postTest(t *testing.T, base, body string) (*http.Response, []byte) {
 
 func TestPostTestValidation(t *testing.T) {
 	base := startServer(t)
-	resp, body := postTest(t, base, `{"type":"cluster","url":"nope"}`)
+	resp, body := postTestAs(t, base, "not-a-uuid", `{"type":"cluster","url":"nope","instance_type":"XYZ"}`)
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", resp.StatusCode)
 	}
@@ -76,8 +97,52 @@ func TestPostTestValidation(t *testing.T) {
 	if err := json.Unmarshal(body, &problems); err != nil {
 		t.Fatal(err)
 	}
-	if problems["type"] == "" || problems["url"] == "" {
-		t.Fatalf("want problems for type and url, got %v", problems)
+	for _, field := range []string{"type", "url", "instance_type", "x-dhruva-user-id"} {
+		if problems[field] == "" {
+			t.Errorf("want a problem for %s, got %v", field, problems)
+		}
+	}
+
+	resp, _ = postTestAs(t, base, "", `{"type":"instance","url":"http://example.test","instance_type":"AIU"}`)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("missing header: status = %d, want 400", resp.StatusCode)
+	}
+}
+
+func TestPostTestSavesRow(t *testing.T) {
+	base := startServer(t)
+	resp, body := postTest(t, base, `{"type":"instance","url":"http://127.0.0.1:1","instance_type":"AIP"}`)
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202: %s", resp.StatusCode, body)
+	}
+	var out struct {
+		ID           uuid.UUID `json:"id"`
+		URL          string    `json:"url"`
+		InstanceType string    `json:"instance_type"`
+		Status       string    `json:"status"`
+		JobID        int64     `json:"job_id"`
+		CreatedAt    time.Time `json:"created_at"`
+		UpdatedAt    time.Time `json:"updated_at"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.ID.Version() != 7 || out.URL != "http://127.0.0.1:1" || out.InstanceType != "AIP" ||
+		out.Status != "queued" || out.JobID == 0 || out.CreatedAt.IsZero() || out.UpdatedAt.IsZero() {
+		t.Fatalf("unexpected answer: %s", body)
+	}
+
+	pool, err := pgxpool.New(context.Background(), testdb.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	row, err := sqlc.New(pool).GetInstanceTest(context.Background(), out.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.UserID.String() != testUser || row.JobID != out.JobID || row.Url != out.URL || row.InstanceType != "AIP" || row.Status != "queued" {
+		t.Errorf("saved row does not match: %+v", row)
 	}
 }
 
@@ -86,7 +151,7 @@ func TestPostTestRunsAllInstanceTests(t *testing.T) {
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
 	defer target.Close()
 
-	resp, body := postTest(t, base, fmt.Sprintf(`{"type":"instance","url":%q}`, target.URL))
+	resp, body := postTest(t, base, fmt.Sprintf(`{"type":"instance","url":%q,"instance_type":"AIU"}`, target.URL))
 	if resp.StatusCode != http.StatusAccepted {
 		t.Fatalf("status = %d, want 202: %s", resp.StatusCode, body)
 	}
@@ -159,7 +224,7 @@ func TestGetTestNotFound(t *testing.T) {
 
 func TestUnreachableURLFailsEveryTest(t *testing.T) {
 	base := startServer(t)
-	_, body := postTest(t, base, `{"type":"instance","url":"http://127.0.0.1:1"}`)
+	_, body := postTest(t, base, `{"type":"instance","url":"http://127.0.0.1:1","instance_type":"AIU"}`)
 	var out struct {
 		JobID int64 `json:"job_id"`
 	}

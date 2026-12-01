@@ -84,15 +84,15 @@ Check the server is up:
 Invoke-RestMethod http://localhost:7000/healthz
 ```
 
-Start a test run. The server answers right away with a job ID:
+Start a test run. The caller is identified by the `x-dhruva-user-id` header. The server saves a row in `instance_tests`, queues the job, and answers right away with the row (`id`, `url`, `instance_type`, `status`, `job_id`, `created_at`, `updated_at`):
 
 ```
-Invoke-RestMethod -Method Post -Uri http://localhost:7000/test -ContentType "application/json" -Body '{"type":"instance","url":"http://localhost:7000/nothing-here"}'
+Invoke-RestMethod -Method Post -Uri http://localhost:7000/test -ContentType "application/json" -Headers @{"x-dhruva-user-id"="0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d"} -Body '{"type":"instance","url":"http://localhost:7000/nothing-here","instance_type":"AIU"}'
 ```
 
-`type` must be `instance`. `url` must be a full http or https URL. A bad request returns HTTP 400 with the list of problems.
+`type` must be `instance`. `url` must be a full http or https URL. `instance_type` must be `AIU` or `AIP`. The header must be a valid UUID. A bad request returns HTTP 400 with the list of problems.
 
-Read the result of a job (use the job ID from the last step):
+Read the result of a job (use the `job_id` from the last step):
 
 ```
 Invoke-RestMethod http://localhost:7000/test/1 | ConvertTo-Json -Depth 5
@@ -128,7 +128,7 @@ $l = New-Object System.Net.HttpListener; $l.Prefixes.Add("http://127.0.0.1:9000/
 **Window 2:** start a job and watch it in one command (run both parts together so the watch starts straight away):
 
 ```
-$id = (Invoke-RestMethod -Method Post -Uri http://localhost:7000/test -ContentType "application/json" -Body '{"type":"instance","url":"http://127.0.0.1:9000/"}').job_id; 1..16 | % { $r = Invoke-RestMethod http://localhost:7000/test/$id; "$($r.state)  " + (($r.tests | % { "$($_.'test-name')=$($_.status)" }) -join "  "); Start-Sleep -Milliseconds 250 }
+$id = (Invoke-RestMethod -Method Post -Uri http://localhost:7000/test -ContentType "application/json" -Headers @{"x-dhruva-user-id"="0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d"} -Body '{"type":"instance","url":"http://127.0.0.1:9000/","instance_type":"AIU"}').job_id; 1..16 | % { $r = Invoke-RestMethod http://localhost:7000/test/$id; "$($r.state)  " + (($r.tests | % { "$($_.'test-name')=$($_.status)" }) -join "  "); Start-Sleep -Milliseconds 250 }
 ```
 
 You will see output like this:

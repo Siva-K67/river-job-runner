@@ -1,16 +1,22 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
+	"cm-river-test/internal/db/sqlc"
 	"cm-river-test/internal/instancetests"
 )
 
@@ -20,10 +26,12 @@ func handleHealthz() http.HandlerFunc {
 	}
 }
 
-// testRequest is the body of POST /test.
+// testRequest is the body of POST /test, plus the caller from the header.
 type testRequest struct {
-	Type string `json:"type"`
-	URL  string `json:"url"`
+	Type         string `json:"type"`
+	URL          string `json:"url"`
+	InstanceType string `json:"instance_type"`
+	UserID       string `json:"-"` // from the x-dhruva-user-id header
 }
 
 // Valid returns every problem at once, keyed by field name.
@@ -36,30 +44,90 @@ func (t testRequest) Valid() map[string]string {
 	if t.URL == "" || err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		problems["url"] = "must be a full http or https URL"
 	}
+	if t.InstanceType != "AIU" && t.InstanceType != "AIP" {
+		problems["instance_type"] = `must be "AIU" or "AIP"`
+	}
+	if _, err := uuid.Parse(t.UserID); err != nil {
+		problems[userIDHeader] = "header must be a valid UUID"
+	}
 	return problems
 }
 
-// handleTest starts one River job that runs all instance tests against the URL.
-func handleTest(logger *slog.Logger, riverClient *river.Client[pgx.Tx]) http.HandlerFunc {
+const userIDHeader = "x-dhruva-user-id"
+
+// testResponse is what POST /test returns.
+type testResponse struct {
+	ID           uuid.UUID `json:"id"`
+	URL          string    `json:"url"`
+	InstanceType string    `json:"instance_type"`
+	Status       string    `json:"status"`
+	JobID        int64     `json:"job_id"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+// handleTest queues one River job that runs all instance tests against the URL
+// and saves a row for it in instance_tests.
+func handleTest(logger *slog.Logger, pool *pgxpool.Pool, riverClient *river.Client[pgx.Tx]) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req testRequest
 		if err := readJSON(r, &req); err != nil {
-			_ = writeJSON(w, http.StatusBadRequest, map[string]string{"body": "must be valid JSON with type and url"})
+			_ = writeJSON(w, http.StatusBadRequest, map[string]string{"body": "must be valid JSON with type, url and instance_type"})
 			return
 		}
+		req.UserID = r.Header.Get(userIDHeader)
 		if problems := req.Valid(); len(problems) > 0 {
 			_ = writeJSON(w, http.StatusBadRequest, problems)
 			return
 		}
-		res, err := riverClient.Insert(r.Context(), instancetests.Args{URL: req.URL}, nil)
+		userID, _ := uuid.Parse(req.UserID) // already checked by Valid
+
+		row, err := createTest(r.Context(), pool, riverClient, userID, req)
 		if err != nil {
-			logger.Error("enqueue failed", "err", err, "url", req.URL)
+			logger.Error("create test failed", "err", err, "url", req.URL, "user_id", userID)
 			http.Error(w, "could not start tests", http.StatusInternalServerError)
 			return
 		}
-		logger.Info("tests enqueued", "job_id", res.Job.ID, "url", req.URL)
-		_ = writeJSON(w, http.StatusAccepted, map[string]int64{"job_id": res.Job.ID})
+		logger.Info("tests enqueued", "id", row.ID, "job_id", row.JobID, "url", req.URL, "user_id", userID)
+		_ = writeJSON(w, http.StatusAccepted, testResponse{
+			ID:           row.ID,
+			URL:          row.Url,
+			InstanceType: row.InstanceType,
+			Status:       row.Status,
+			JobID:        row.JobID,
+			CreatedAt:    row.CreatedAt,
+			UpdatedAt:    row.UpdatedAt,
+		})
 	}
+}
+
+// createTest queues the River job and saves the instance_tests row in one
+// transaction, so a job never exists without its row.
+func createTest(ctx context.Context, pool *pgxpool.Pool, riverClient *river.Client[pgx.Tx], userID uuid.UUID, req testRequest) (sqlc.InstanceTest, error) {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return sqlc.InstanceTest{}, fmt.Errorf("begin transaction: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after a successful commit
+
+	res, err := riverClient.InsertTx(ctx, tx, instancetests.Args{URL: req.URL}, nil)
+	if err != nil {
+		return sqlc.InstanceTest{}, fmt.Errorf("queue job: %w", err)
+	}
+	row, err := sqlc.New(tx).CreateInstanceTest(ctx, sqlc.CreateInstanceTestParams{
+		UserID:       userID,
+		Url:          req.URL,
+		InstanceType: req.InstanceType,
+		JobID:        res.Job.ID,
+		Status:       "queued",
+	})
+	if err != nil {
+		return sqlc.InstanceTest{}, fmt.Errorf("save instance test: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return sqlc.InstanceTest{}, fmt.Errorf("commit: %w", err)
+	}
+	return row, nil
 }
 
 // handleTestStatus returns the state of one job and its live per-test status.

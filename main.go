@@ -71,7 +71,7 @@ func run(ctx context.Context, _ []string, getenv func(string) string, _, stderr 
 		return fmt.Errorf("start river client: %w", err)
 	}
 
-	srv := &http.Server{Addr: cfg.Addr, Handler: api.NewServer(logger, riverClient)}
+	srv := &http.Server{Addr: cfg.Addr, Handler: api.NewServer(logger, pool, riverClient)}
 	serverErr := make(chan error, 1)
 	go func() {
 		logger.Info("listening", "addr", cfg.Addr)
