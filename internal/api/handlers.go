@@ -74,8 +74,8 @@ func newTestResponse(row sqlc.InstanceTestRun) testResponse {
 		InstanceType: row.InstanceType,
 		Status:       row.Status,
 		JobID:        row.JobID,
-		CreatedAt:    row.CreatedAt,
-		UpdatedAt:    row.UpdatedAt,
+		CreatedAt:    row.CreatedAt.UTC(),
+		UpdatedAt:    row.UpdatedAt.UTC(),
 		Report:       row.Report,
 	}
 }

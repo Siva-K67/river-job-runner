@@ -245,6 +245,9 @@ func TestGetTestRunsAllInstanceTests(t *testing.T) {
 			t.Errorf("test %s = %s, want %s", tc.Name, tc.Status, want)
 		}
 	}
+	if got.CreatedAt.Location() != time.UTC || got.UpdatedAt.Location() != time.UTC {
+		t.Errorf("times should be UTC, got %v and %v", got.CreatedAt, got.UpdatedAt)
+	}
 	if got.UpdatedAt.Before(got.CreatedAt) {
 		t.Errorf("updated_at %v is before created_at %v", got.UpdatedAt, got.CreatedAt)
 	}
