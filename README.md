@@ -137,7 +137,8 @@ The run `status` and each test's `status` use the same words:
 | `RUNNING` | The job is running (for a test: it is running now) |
 | `PASS` | The job finished and every test passed |
 | `FAIL` | The job finished and at least one test failed (an assertion did not hold) |
-| `ERROR` | At least one test hit an unexpected error, or the job was cancelled or crashed. `ERROR` wins over `FAIL`. |
+| `ERROR` | At least one test hit an unexpected error, or the job crashed. `ERROR` wins over `FAIL`. |
+| `ABORTED` | The job was killed before it finished: it ran longer than `RIVER_JOB_TIMEOUT`, was cancelled, or the server shut down. The tests that had not finished are `ABORTED` too, and their `message` says why (for example "job timed out after 60s"). |
 
 Every test inside `report` always has a `message` (for example "url is reachable" or "waiting to run"). `created_at` is when the job started, and `updated_at` changes when that test finishes.
 

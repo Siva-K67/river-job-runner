@@ -12,7 +12,7 @@ import (
 
 type InstanceTestRun struct {
 	ID           uuid.UUID
-	UserID       uuid.UUID
+	AspID        uuid.UUID
 	Url          string
 	InstanceType string
 	JobID        int64

@@ -58,7 +58,10 @@ func TestRunStatus(t *testing.T) {
 		{"one fails", rivertype.JobStateCompleted, results("PASS", "FAIL"), "FAIL"},
 		{"one errors", rivertype.JobStateCompleted, results("PASS", "ERROR"), "ERROR"},
 		{"fail and error", rivertype.JobStateCompleted, results("FAIL", "ERROR", "PASS"), "ERROR"},
-		{"cancelled", rivertype.JobStateCancelled, results("RUNNING", "QUEUED"), "ERROR"},
+		{"cancelled", rivertype.JobStateCancelled, results("RUNNING", "QUEUED"), "ABORTED"},
+		{"cancelled before it started", rivertype.JobStateCancelled, nil, "ABORTED"},
+		{"killed, River not updated yet", rivertype.JobStateRunning, results("PASS", "ABORTED"), "ABORTED"},
+		{"timed out (discarded after abort)", rivertype.JobStateDiscarded, results("PASS", "ABORTED", "ABORTED"), "ABORTED"},
 		{"discarded", rivertype.JobStateDiscarded, results("PASS"), "ERROR"},
 	}
 	for _, tc := range tests {

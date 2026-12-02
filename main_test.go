@@ -24,6 +24,13 @@ func TestMain(m *testing.M) { testdb.Run(m) }
 // startServer runs the real server via run() and returns its base URL.
 func startServer(t *testing.T) string {
 	t.Helper()
+	return startServerWith(t, nil)
+}
+
+// startServerWith is startServer plus extra environment values, for example
+// RIVER_JOB_TIMEOUT.
+func startServerWith(t *testing.T, extra map[string]string) string {
+	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -32,6 +39,9 @@ func startServer(t *testing.T) string {
 	l.Close()
 
 	env := map[string]string{"HTTP_ADDR": addr, "DATABASE_URL": testdb.URL}
+	for k, v := range extra {
+		env[k] = v
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	var logs bytes.Buffer
@@ -143,7 +153,7 @@ func TestPostTestSavesRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row.UserID.String() != testUser || row.JobID == 0 || row.Url != out.URL || row.InstanceType != "AIP" || row.Status != "QUEUED" {
+	if row.AspID.String() != testUser || row.JobID == 0 || row.Url != out.URL || row.InstanceType != "AIP" || row.Status != "QUEUED" {
 		t.Errorf("saved row does not match: %+v", row)
 	}
 }
@@ -214,7 +224,7 @@ func waitForRun(t *testing.T, base string, id uuid.UUID) runResponse {
 			t.Fatal(err)
 		}
 		switch got.Status {
-		case "PASS", "FAIL", "ERROR":
+		case "PASS", "FAIL", "ERROR", "ABORTED":
 			return got
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -367,6 +377,30 @@ func TestUnreachableURLFailsEveryTest(t *testing.T) {
 		}
 		if tc.CreatedAt.IsZero() || tc.UpdatedAt.Before(tc.CreatedAt) {
 			t.Errorf("test %s has bad times: %v %v", tc.Name, tc.CreatedAt, tc.UpdatedAt)
+		}
+	}
+}
+
+// A job that runs longer than RIVER_JOB_TIMEOUT is killed and shown as ABORTED.
+func TestTimedOutJobIsAborted(t *testing.T) {
+	base := startServerWith(t, map[string]string{"RIVER_JOB_TIMEOUT": "3s"})
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	defer target.Close()
+
+	got := waitForRun(t, base, startRun(t, base, target.URL))
+	if got.Status != "ABORTED" || len(got.Report.Tests) != 5 {
+		t.Fatalf("status = %s, tests = %d, want ABORTED and 5", got.Status, len(got.Report.Tests))
+	}
+	for _, tc := range got.Report.Tests {
+		want := "PASS"
+		if tc.Name == "slow_test" || tc.Name == "panics" {
+			want = "ABORTED" // slow_test was running, panics never started
+		}
+		if tc.Status != want {
+			t.Errorf("test %s = %s, want %s", tc.Name, tc.Status, want)
+		}
+		if want == "ABORTED" && !strings.Contains(tc.Message, "timed out after 3s") {
+			t.Errorf("test %s message = %q, want it to say the job timed out", tc.Name, tc.Message)
 		}
 	}
 }

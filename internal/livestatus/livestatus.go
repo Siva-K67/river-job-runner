@@ -8,9 +8,11 @@
 //	  {"test_name": "answers_fast",  "status": "QUEUED", "message": "waiting to run", ...}
 //	]}
 //
-// Every test always has a message. Status is QUEUED, RUNNING, PASS, FAIL or ERROR:
+// Every test always has a message. Status is QUEUED, RUNNING, PASS, FAIL, ERROR or ABORTED:
 //   - FAIL means the test ran properly and found a problem (the check returns Failf).
 //   - ERROR means something unexpected happened: any other error, or a panic.
+//   - ABORTED means the job was killed (timeout, cancel or shutdown) before the
+//     test finished. The message says why.
 //
 // created_at is set when the job starts. updated_at changes when a test finishes.
 // All times are UTC. Every change is saved with Client.JobUpdate, so anyone can
@@ -37,6 +39,7 @@ const (
 	StatusPass    = "PASS"
 	StatusFail    = "FAIL"
 	StatusError   = "ERROR"
+	StatusAborted = "ABORTED"
 )
 
 // Test is one named check inside the job. PassMessage is the message shown
@@ -91,13 +94,22 @@ type TestStatus struct {
 func now() time.Time { return time.Now().UTC().Truncate(time.Millisecond) }
 
 // RunStatus turns the River job state and the test results into the status
-// stored on a run: QUEUED, RUNNING, PASS, FAIL or ERROR.
+// stored on a run: QUEUED, RUNNING, PASS, FAIL, ERROR or ABORTED.
 func RunStatus(state rivertype.JobState, tests []TestStatus) string {
+	aborted := false
+	for _, t := range tests {
+		if t.Status == StatusAborted {
+			aborted = true
+		}
+	}
 	switch state {
 	case rivertype.JobStateAvailable, rivertype.JobStatePending,
 		rivertype.JobStateScheduled, rivertype.JobStateRetryable:
 		return StatusQueued
 	case rivertype.JobStateRunning:
+		if aborted { // killed, River has not marked the job yet
+			return StatusAborted
+		}
 		return StatusRunning
 	case rivertype.JobStateCompleted:
 		status := StatusPass
@@ -110,7 +122,12 @@ func RunStatus(state rivertype.JobState, tests []TestStatus) string {
 			}
 		}
 		return status
-	default: // cancelled, discarded, or a state we do not know
+	case rivertype.JobStateCancelled:
+		return StatusAborted
+	default: // discarded (timed out jobs end up here too), or a state we do not know
+		if aborted {
+			return StatusAborted
+		}
 		return StatusError
 	}
 }
@@ -153,6 +170,28 @@ func Run(ctx context.Context, logger *slog.Logger, jobID int64, toRun []Test, sa
 		}
 		return saveRowAs(ctx, rivertype.JobStateRunning)
 	}
+	// abort marks every unfinished test ABORTED with the reason, and saves it on
+	// the River job and on the run's row. ctx is already done, so it uses one
+	// that is not.
+	abort := func(ctx context.Context, startedAt time.Time) {
+		reason := "job was cancelled"
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			reason = fmt.Sprintf("job timed out after %s", time.Since(startedAt).Round(time.Second))
+		}
+		for i := range tests {
+			if tests[i].Status == StatusQueued || tests[i].Status == StatusRunning {
+				tests[i].Status, tests[i].Message, tests[i].UpdatedAt = StatusAborted, reason, now()
+			}
+		}
+		ctx = context.WithoutCancel(ctx)
+		if _, err := client.JobUpdate(ctx, jobID, &river.JobUpdateParams{Output: map[string]any{"tests": tests}}); err != nil {
+			logger.Error("save aborted job failed", "err", err, "job_id", jobID)
+		}
+		if err := saveRowAs(ctx, rivertype.JobStateCancelled); err != nil {
+			logger.Error("save aborted run failed", "err", err, "job_id", jobID)
+		}
+		logger.Info("job aborted", "job_id", jobID, "reason", reason)
+	}
 	for i := range toRun {
 		if err := save(i); err != nil {
 			return err
@@ -166,11 +205,9 @@ func Run(ctx context.Context, logger *slog.Logger, jobID int64, toRun []Test, sa
 		status, message := outcome(ctx, t)
 		if ctx.Err() != nil {
 			// The job was killed, not a test result. River marks the job
-			// cancelled or discarded only after we return, so save that on the
-			// row now (ctx is already done, so use one that is not).
-			if err := saveRowAs(context.WithoutCancel(ctx), rivertype.JobStateCancelled); err != nil {
-				logger.Error("save killed run failed", "err", err, "job_id", jobID)
-			}
+			// cancelled or discarded only after we return, so abort the
+			// unfinished tests and save that now.
+			abort(ctx, start)
 			return ctx.Err()
 		}
 		tests[i].Status, tests[i].Message, tests[i].UpdatedAt = status, message, now()

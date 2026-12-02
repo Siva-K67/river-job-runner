@@ -1,10 +1,10 @@
 -- name: CreateInstanceTestRun :one
-INSERT INTO instance_test_runs (user_id, url, instance_type, job_id, status)
+INSERT INTO instance_test_runs (asp_id, url, instance_type, job_id, status)
 VALUES ($1, $2, $3, $4, $5)
-RETURNING id, user_id, url, instance_type, job_id, status, report, created_at, updated_at;
+RETURNING id, asp_id, url, instance_type, job_id, status, report, created_at, updated_at;
 
 -- name: GetInstanceTestRun :one
-SELECT id, user_id, url, instance_type, job_id, status, report, created_at, updated_at
+SELECT id, asp_id, url, instance_type, job_id, status, report, created_at, updated_at
 FROM instance_test_runs
 WHERE id = $1;
 
@@ -18,7 +18,7 @@ SET status = @status,
         ELSE updated_at
     END
 WHERE id = @id
-RETURNING id, user_id, url, instance_type, job_id, status, report, created_at, updated_at;
+RETURNING id, asp_id, url, instance_type, job_id, status, report, created_at, updated_at;
 
 -- name: UpdateInstanceTestRunByJobID :exec
 -- Used by the River worker while the job runs. updated_at only moves when the

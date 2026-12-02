@@ -12,13 +12,13 @@ import (
 )
 
 const createInstanceTestRun = `-- name: CreateInstanceTestRun :one
-INSERT INTO instance_test_runs (user_id, url, instance_type, job_id, status)
+INSERT INTO instance_test_runs (asp_id, url, instance_type, job_id, status)
 VALUES ($1, $2, $3, $4, $5)
-RETURNING id, user_id, url, instance_type, job_id, status, report, created_at, updated_at
+RETURNING id, asp_id, url, instance_type, job_id, status, report, created_at, updated_at
 `
 
 type CreateInstanceTestRunParams struct {
-	UserID       uuid.UUID
+	AspID        uuid.UUID
 	Url          string
 	InstanceType string
 	JobID        int64
@@ -27,7 +27,7 @@ type CreateInstanceTestRunParams struct {
 
 func (q *Queries) CreateInstanceTestRun(ctx context.Context, arg CreateInstanceTestRunParams) (InstanceTestRun, error) {
 	row := q.db.QueryRow(ctx, createInstanceTestRun,
-		arg.UserID,
+		arg.AspID,
 		arg.Url,
 		arg.InstanceType,
 		arg.JobID,
@@ -36,7 +36,7 @@ func (q *Queries) CreateInstanceTestRun(ctx context.Context, arg CreateInstanceT
 	var i InstanceTestRun
 	err := row.Scan(
 		&i.ID,
-		&i.UserID,
+		&i.AspID,
 		&i.Url,
 		&i.InstanceType,
 		&i.JobID,
@@ -49,7 +49,7 @@ func (q *Queries) CreateInstanceTestRun(ctx context.Context, arg CreateInstanceT
 }
 
 const getInstanceTestRun = `-- name: GetInstanceTestRun :one
-SELECT id, user_id, url, instance_type, job_id, status, report, created_at, updated_at
+SELECT id, asp_id, url, instance_type, job_id, status, report, created_at, updated_at
 FROM instance_test_runs
 WHERE id = $1
 `
@@ -59,7 +59,7 @@ func (q *Queries) GetInstanceTestRun(ctx context.Context, id uuid.UUID) (Instanc
 	var i InstanceTestRun
 	err := row.Scan(
 		&i.ID,
-		&i.UserID,
+		&i.AspID,
 		&i.Url,
 		&i.InstanceType,
 		&i.JobID,
@@ -80,7 +80,7 @@ SET status = $1,
         ELSE updated_at
     END
 WHERE id = $3
-RETURNING id, user_id, url, instance_type, job_id, status, report, created_at, updated_at
+RETURNING id, asp_id, url, instance_type, job_id, status, report, created_at, updated_at
 `
 
 type UpdateInstanceTestRunParams struct {
@@ -95,7 +95,7 @@ func (q *Queries) UpdateInstanceTestRun(ctx context.Context, arg UpdateInstanceT
 	var i InstanceTestRun
 	err := row.Scan(
 		&i.ID,
-		&i.UserID,
+		&i.AspID,
 		&i.Url,
 		&i.InstanceType,
 		&i.JobID,

@@ -33,7 +33,7 @@ type testRequest struct {
 	Type         string `json:"type"`
 	URL          string `json:"url"`
 	InstanceType string `json:"instance_type"`
-	UserID       string `json:"-"` // from the x-dhruva-user-id header
+	AspID        string `json:"-"` // from the x-dhruva-user-id header
 }
 
 // Valid returns every problem at once, keyed by field name.
@@ -49,7 +49,7 @@ func (t testRequest) Valid() map[string]string {
 	if t.InstanceType != "AIU" && t.InstanceType != "AIP" {
 		problems["instance_type"] = `must be "AIU" or "AIP"`
 	}
-	if _, err := uuid.Parse(t.UserID); err != nil {
+	if _, err := uuid.Parse(t.AspID); err != nil {
 		problems[userIDHeader] = "header must be a valid UUID"
 	}
 	return problems
@@ -90,27 +90,27 @@ func handleTest(logger *slog.Logger, pool *pgxpool.Pool, riverClient *river.Clie
 			response.WriteProblem(w, response.BadRequest, "body must be valid JSON with type, url and instance_type")
 			return
 		}
-		req.UserID = r.Header.Get(userIDHeader)
+		req.AspID = r.Header.Get(userIDHeader)
 		if problems := req.Valid(); len(problems) > 0 {
 			response.WriteProblemContext(w, response.BadRequest, "the request is not valid", problems)
 			return
 		}
-		userID, _ := uuid.Parse(req.UserID) // already checked by Valid
+		aspID, _ := uuid.Parse(req.AspID) // already checked by Valid
 
-		row, err := createTest(r.Context(), pool, riverClient, userID, req)
+		row, err := createTest(r.Context(), pool, riverClient, aspID, req)
 		if err != nil {
-			logger.Error("create test failed", "err", err, "url", req.URL, "user_id", userID)
+			logger.Error("create test failed", "err", err, "url", req.URL, "asp_id", aspID)
 			response.WriteInternalError(w, nil)
 			return
 		}
-		logger.Info("tests enqueued", "id", row.ID, "job_id", row.JobID, "url", req.URL, "user_id", userID)
+		logger.Info("tests enqueued", "id", row.ID, "job_id", row.JobID, "url", req.URL, "asp_id", aspID)
 		response.WriteSuccess(w, http.StatusAccepted, response.TitleSuccess, newTestResponse(row))
 	}
 }
 
 // createTest queues the River job and saves the instance_test_runs row in one
 // transaction, so a job never exists without its row.
-func createTest(ctx context.Context, pool *pgxpool.Pool, riverClient *river.Client[pgx.Tx], userID uuid.UUID, req testRequest) (sqlc.InstanceTestRun, error) {
+func createTest(ctx context.Context, pool *pgxpool.Pool, riverClient *river.Client[pgx.Tx], aspID uuid.UUID, req testRequest) (sqlc.InstanceTestRun, error) {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return sqlc.InstanceTestRun{}, fmt.Errorf("begin transaction: %w", err)
@@ -122,7 +122,7 @@ func createTest(ctx context.Context, pool *pgxpool.Pool, riverClient *river.Clie
 		return sqlc.InstanceTestRun{}, fmt.Errorf("queue job: %w", err)
 	}
 	row, err := sqlc.New(tx).CreateInstanceTestRun(ctx, sqlc.CreateInstanceTestRunParams{
-		UserID:       userID,
+		AspID:        aspID,
 		Url:          req.URL,
 		InstanceType: req.InstanceType,
 		JobID:        res.Job.ID,
@@ -144,7 +144,7 @@ func handleTestStatus(logger *slog.Logger, pool *pgxpool.Pool, riverClient *rive
 	q := sqlc.New(pool)
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
-		userID, err := uuid.Parse(r.Header.Get(userIDHeader))
+		aspID, err := uuid.Parse(r.Header.Get(userIDHeader))
 		if err != nil {
 			response.WriteProblemContext(w, response.BadRequest, "the request is not valid", map[string]string{userIDHeader: "header must be a valid UUID"})
 			return
@@ -156,7 +156,7 @@ func handleTestStatus(logger *slog.Logger, pool *pgxpool.Pool, riverClient *rive
 		}
 
 		row, err := q.GetInstanceTestRun(ctx, id)
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && row.UserID != userID) {
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && row.AspID != aspID) {
 			writeNotFound(w) // same answer for an unknown id and another user's run
 			return
 		}
