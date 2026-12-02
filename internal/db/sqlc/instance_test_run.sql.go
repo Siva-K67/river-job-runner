@@ -106,3 +106,27 @@ func (q *Queries) UpdateInstanceTestRun(ctx context.Context, arg UpdateInstanceT
 	)
 	return i, err
 }
+
+const updateInstanceTestRunByJobID = `-- name: UpdateInstanceTestRunByJobID :exec
+UPDATE instance_test_runs
+SET status = $1,
+    report = $2::jsonb,
+    updated_at = CASE
+        WHEN status IS DISTINCT FROM $1 OR report IS DISTINCT FROM $2::jsonb THEN now()
+        ELSE updated_at
+    END
+WHERE job_id = $3
+`
+
+type UpdateInstanceTestRunByJobIDParams struct {
+	Status string
+	Report []byte
+	JobID  int64
+}
+
+// Used by the River worker while the job runs. updated_at only moves when the
+// status or the report actually changed.
+func (q *Queries) UpdateInstanceTestRunByJobID(ctx context.Context, arg UpdateInstanceTestRunByJobIDParams) error {
+	_, err := q.db.Exec(ctx, updateInstanceTestRunByJobID, arg.Status, arg.Report, arg.JobID)
+	return err
+}

@@ -19,6 +19,7 @@ import (
 
 	"cm-river-test/internal/db/sqlc"
 	"cm-river-test/internal/instancetests"
+	"cm-river-test/internal/livestatus"
 )
 
 func handleHealthz() http.HandlerFunc {
@@ -65,7 +66,7 @@ type testResponse struct {
 	JobID        int64     `json:"job_id"`
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
-	// Report is the live test results. Empty until the first GET saves it.
+	// Report is the live test results. Empty until the job starts running.
 	Report json.RawMessage `json:"report,omitempty"`
 }
 
@@ -181,7 +182,7 @@ func handleTestStatus(logger *slog.Logger, pool *pgxpool.Pool, riverClient *rive
 		}
 		row, err = q.UpdateInstanceTestRun(ctx, sqlc.UpdateInstanceTestRunParams{
 			ID:     id,
-			Status: runStatus(job.State, tests),
+			Status: livestatus.RunStatus(job.State, tests),
 			Report: report,
 		})
 		if err != nil {

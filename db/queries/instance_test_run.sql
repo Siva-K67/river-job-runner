@@ -19,3 +19,15 @@ SET status = @status,
     END
 WHERE id = @id
 RETURNING id, user_id, url, instance_type, job_id, status, report, created_at, updated_at;
+
+-- name: UpdateInstanceTestRunByJobID :exec
+-- Used by the River worker while the job runs. updated_at only moves when the
+-- status or the report actually changed.
+UPDATE instance_test_runs
+SET status = @status,
+    report = @report::jsonb,
+    updated_at = CASE
+        WHEN status IS DISTINCT FROM @status OR report IS DISTINCT FROM @report::jsonb THEN now()
+        ELSE updated_at
+    END
+WHERE job_id = @job_id;

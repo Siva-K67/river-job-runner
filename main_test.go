@@ -205,7 +205,7 @@ func startRun(t *testing.T, base, url string) uuid.UUID {
 func waitForRun(t *testing.T, base string, id uuid.UUID) runResponse {
 	t.Helper()
 	var got runResponse
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		resp, body := getTestAs(t, base, id.String(), testUser)
 		if resp.StatusCode != http.StatusOK {
@@ -236,8 +236,8 @@ func TestGetTestRunsAllInstanceTests(t *testing.T) {
 	if got.Status != "error" {
 		t.Errorf("run status = %s, want error", got.Status)
 	}
-	if len(got.Report.Tests) != 4 {
-		t.Fatalf("got %d tests, want 4", len(got.Report.Tests))
+	if len(got.Report.Tests) != 5 {
+		t.Fatalf("got %d tests, want 5", len(got.Report.Tests))
 	}
 	for _, tc := range got.Report.Tests {
 		want := "PASS"
@@ -276,6 +276,48 @@ func TestGetTestRunsAllInstanceTests(t *testing.T) {
 	}
 }
 
+// The worker saves status and report on the row itself, so the row is
+// up to date even if nobody calls GET /test/{id}.
+func TestWorkerUpdatesRowWithoutGet(t *testing.T) {
+	base := startServer(t)
+	id := startRun(t, base, "http://127.0.0.1:1")
+
+	pool, err := pgxpool.New(context.Background(), testdb.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	q := sqlc.New(pool)
+
+	var row sqlc.InstanceTestRun
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		row, err = q.GetInstanceTestRun(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row.Status == "success" || row.Status == "failure" || row.Status == "error" {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if row.Status != "error" { // the panics test always errors
+		t.Fatalf("row status = %s, want error", row.Status)
+	}
+	var report struct {
+		Tests []struct {
+			Name   string `json:"test-name"`
+			Status string `json:"status"`
+		} `json:"tests"`
+	}
+	if err := json.Unmarshal(row.Report, &report); err != nil || len(report.Tests) != 5 {
+		t.Fatalf("report = %s, err = %v", row.Report, err)
+	}
+	if !row.UpdatedAt.After(row.CreatedAt) {
+		t.Errorf("updated_at %v should be after created_at %v", row.UpdatedAt, row.CreatedAt)
+	}
+}
+
 func TestGetTestNotFound(t *testing.T) {
 	base := startServer(t)
 	id := startRun(t, base, "http://127.0.0.1:1")
@@ -304,16 +346,23 @@ func TestUnreachableURLFailsEveryTest(t *testing.T) {
 	base := startServer(t)
 	got := waitForRun(t, base, startRun(t, base, "http://127.0.0.1:1"))
 
-	if got.Status != "error" || len(got.Report.Tests) != 4 {
+	if got.Status != "error" || len(got.Report.Tests) != 5 {
 		t.Fatalf("status = %s, tests = %d", got.Status, len(got.Report.Tests))
 	}
 	for _, tc := range got.Report.Tests {
-		want := "FAIL"
-		if tc.Name == "panics" {
-			want = "ERROR"
-		}
-		if tc.Status != want || tc.Message == "" {
-			t.Errorf("test %s = %s %q, want %s with a message", tc.Name, tc.Status, tc.Message, want)
+		if tc.Name == "slow_test" {
+			// It does not use the URL, so it passes even when the URL is down.
+			if tc.Status != "PASS" {
+				t.Errorf("test slow_test = %s, want PASS", tc.Status)
+			}
+		} else {
+			want := "FAIL"
+			if tc.Name == "panics" {
+				want = "ERROR"
+			}
+			if tc.Status != want || tc.Message == "" {
+				t.Errorf("test %s = %s %q, want %s with a message", tc.Name, tc.Status, tc.Message, want)
+			}
 		}
 		if tc.CreatedAt.IsZero() || tc.UpdatedAt.Before(tc.CreatedAt) {
 			t.Errorf("test %s has bad times: %v %v", tc.Name, tc.CreatedAt, tc.UpdatedAt)

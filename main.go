@@ -19,6 +19,7 @@ import (
 
 	"cm-river-test/internal/api"
 	"cm-river-test/internal/config"
+	"cm-river-test/internal/db/sqlc"
 	"cm-river-test/internal/instancetests"
 )
 
@@ -56,7 +57,7 @@ func run(ctx context.Context, _ []string, getenv func(string) string, _, stderr 
 	}
 
 	workers := river.NewWorkers()
-	river.AddWorker(workers, &instancetests.Worker{Logger: logger, JobTimeout: cfg.RiverJobTimeout})
+	river.AddWorker(workers, &instancetests.Worker{Logger: logger, Queries: sqlc.New(pool), JobTimeout: cfg.RiverJobTimeout})
 	riverClient, err := river.NewClient(driver, &river.Config{
 		Queues:  map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: cfg.RiverMaxWorkers}},
 		Workers: workers,

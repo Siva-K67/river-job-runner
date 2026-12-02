@@ -6,7 +6,7 @@ A small Go server that runs tests against a URL in the background and shows the 
 
 You send the server a URL. It starts **one background job** (using [River](https://riverqueue.com), a job queue that stores jobs in Postgres). The job runs all the "instance tests" against that URL, one after another.
 
-While the job runs, the status of every test is saved on the job's database row. You can read it at any time with `GET /test/{id}`, so you can watch tests go from `PENDING` to `RUNNING` to `PASS`, `FAIL` or `ERROR`.
+While the job runs, the status of every test is saved on the job's database row and on the run's row in `instance_test_runs`. You can read it at any time with `GET /test/{id}`, so you can watch tests go from `PENDING` to `RUNNING` to `PASS`, `FAIL` or `ERROR`.
 
 The tests today:
 
@@ -15,6 +15,7 @@ The tests today:
 | `url_reachable` | The URL answers | `FAIL` |
 | `good_status` | The answer is exactly HTTP 200 | `FAIL` ("expected status 200, got 404") |
 | `answers_fast` | The answer comes in under 2 seconds | `FAIL` |
+| `slow_test` | Waits 10 seconds, then passes. It makes a run last long enough to watch the live status | `PASS` (always) |
 | `panics` | Panics on purpose, to show the `ERROR` status | `ERROR` (always) |
 
 Status meanings:
@@ -94,7 +95,7 @@ Invoke-RestMethod -Method Post -Uri http://localhost:7000/test -ContentType "app
 
 Every answer, success or error, uses the shared envelope from `dan-common`: success has `type`, `title` and `results`; errors have `type`, `title`, `detail` and sometimes `context`.
 
-Read a run (use the `id` from the last step, and the same header). Each call asks River for the latest job state and test results, saves them on the row, and returns them:
+Read a run (use the `id` from the last step, and the same header). Each call asks River for the latest job state and test results, saves them on the row, and returns them (the job also saves them itself while it runs):
 
 ```
 Invoke-RestMethod http://localhost:7000/test/<id> -Headers @{"x-dhruva-user-id"="0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d"} | ConvertTo-Json -Depth 6
@@ -119,6 +120,7 @@ Example answer:
         { "test-name": "url_reachable", "status": "PASS", "createdAt": "2026-11-30T09:26:10.879Z", "updatedAt": "2026-11-30T09:26:11.93Z" },
         { "test-name": "good_status", "status": "FAIL", "message": "expected status 200, got 404", "createdAt": "2026-11-30T09:26:10.879Z", "updatedAt": "2026-11-30T09:26:12.953Z" },
         { "test-name": "answers_fast", "status": "PASS", "createdAt": "2026-11-30T09:26:10.879Z", "updatedAt": "2026-11-30T09:26:13.969Z" },
+        { "test-name": "slow_test", "status": "PASS", "createdAt": "2026-11-30T09:26:10.879Z", "updatedAt": "2026-11-30T09:26:23.979Z" },
         { "test-name": "panics", "status": "ERROR", "message": "panic: assignment to entry in nil map", "createdAt": "2026-11-30T09:26:10.879Z", "updatedAt": "2026-11-30T09:26:13.987Z" }
       ]
     }
@@ -141,7 +143,7 @@ The run `status` is one of:
 
 Each test inside `report` is `PENDING`, `RUNNING`, `PASS`, `FAIL` or `ERROR`. `createdAt` is when the job started, and `updatedAt` changes when that test finishes.
 
-The row is only updated when someone calls `GET /test/<id>`, so `status` and `report` are as fresh as the last call.
+The job updates the row in `instance_test_runs` itself every time a test changes, so `status` and `report` stay current even if nobody calls `GET /test/<id>`. The GET call also re-reads the job from River and saves what it finds, which fixes the row if the job ended in a way the job itself could not report (for example it crashed).
 
 ## Watch it live in the terminal
 
@@ -156,17 +158,17 @@ $l = New-Object System.Net.HttpListener; $l.Prefixes.Add("http://127.0.0.1:9000/
 **Window 2:** start a job and watch it in one command (run both parts together so the watch starts straight away):
 
 ```
-$h = @{"x-dhruva-user-id"="0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d"}; $id = (Invoke-RestMethod -Method Post -Uri http://localhost:7000/test -ContentType "application/json" -Headers $h -Body '{"type":"instance","url":"http://127.0.0.1:9000/","instance_type":"AIU"}').results.id; 1..16 | % { $r = Invoke-RestMethod http://localhost:7000/test/$id -Headers $h; "$($r.results.status)  " + (($r.results.report.tests | % { "$($_.'test-name')=$($_.status)" }) -join "  "); Start-Sleep -Milliseconds 250 }
+$h = @{"x-dhruva-user-id"="0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d"}; $id = (Invoke-RestMethod -Method Post -Uri http://localhost:7000/test -ContentType "application/json" -Headers $h -Body '{"type":"instance","url":"http://127.0.0.1:9000/","instance_type":"AIU"}').results.id; 1..60 | % { $r = Invoke-RestMethod http://localhost:7000/test/$id -Headers $h; "$($r.results.status)  " + (($r.results.report.tests | % { "$($_.'test-name')=$($_.status)" }) -join "  "); Start-Sleep -Milliseconds 250 }
 ```
 
 You will see output like this:
 
 ```
-running  url_reachable=RUNNING  good_status=PENDING  answers_fast=PENDING  panics=PENDING
-running  url_reachable=PASS  good_status=RUNNING  answers_fast=PENDING  panics=PENDING
-running  url_reachable=PASS  good_status=FAIL  answers_fast=RUNNING  panics=PENDING
-running  url_reachable=PASS  good_status=FAIL  answers_fast=PASS  panics=ERROR
-error  url_reachable=PASS  good_status=FAIL  answers_fast=PASS  panics=ERROR
+running  url_reachable=RUNNING  good_status=PENDING  answers_fast=PENDING  slow_test=PENDING  panics=PENDING
+running  url_reachable=PASS  good_status=RUNNING  answers_fast=PENDING  slow_test=PENDING  panics=PENDING
+running  url_reachable=PASS  good_status=FAIL  answers_fast=RUNNING  slow_test=PENDING  panics=PENDING
+running  url_reachable=PASS  good_status=FAIL  answers_fast=PASS  slow_test=PASS  panics=ERROR
+error  url_reachable=PASS  good_status=FAIL  answers_fast=PASS  slow_test=PASS  panics=ERROR
 ```
 
 ## Run the automated tests

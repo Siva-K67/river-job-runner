@@ -14,11 +14,13 @@
 //
 // createdAt is set when the job starts. updatedAt changes when a test finishes.
 // All times are UTC. Every change is saved with Client.JobUpdate, so anyone can
-// read the row while the job is still running.
+// read the job while it is still running, and it is also saved on the run's own
+// row in instance_test_runs.
 package livestatus
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -26,6 +28,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
 )
 
 const (
@@ -82,15 +85,61 @@ type TestStatus struct {
 
 func now() time.Time { return time.Now().UTC().Truncate(time.Millisecond) }
 
+// RunStatus turns the River job state and the test results into the status
+// stored on a run: queued, started, running, success, failure or error.
+func RunStatus(state rivertype.JobState, tests []TestStatus) string {
+	switch state {
+	case rivertype.JobStateAvailable, rivertype.JobStatePending,
+		rivertype.JobStateScheduled, rivertype.JobStateRetryable:
+		return "queued"
+	case rivertype.JobStateRunning:
+		for _, t := range tests {
+			if t.Status != StatusPending {
+				return "running"
+			}
+		}
+		return "started" // the job began but no test has started yet
+	case rivertype.JobStateCompleted:
+		status := "success"
+		for _, t := range tests {
+			switch t.Status {
+			case StatusError:
+				return "error" // an error wins over a failure
+			case StatusFail:
+				status = "failure"
+			}
+		}
+		return status
+	default: // cancelled, discarded, or a state we do not know
+		return "error"
+	}
+}
+
+// SaveRow stores the run status and the report JSON on the run's database row.
+type SaveRow func(ctx context.Context, status string, report []byte) error
+
 // Run marks every check PENDING, then runs them one after another, marking each
 // RUNNING and then PASS, FAIL or ERROR. A failed check or a panic does not stop
-// the job. It must be called from inside a River worker's Work function.
-func Run(ctx context.Context, logger *slog.Logger, jobID int64, toRun []Test) error {
+// the job. After every change the status is saved on the River job and, through
+// saveRow, on the run's row. It must be called from inside a River worker's Work
+// function.
+func Run(ctx context.Context, logger *slog.Logger, jobID int64, toRun []Test, saveRow SaveRow) error {
 	client := river.ClientFromContext[pgx.Tx](ctx)
 	start := now()
 	tests := make([]TestStatus, len(toRun))
 	for i, t := range toRun {
 		tests[i] = TestStatus{Name: t.Name(), Status: StatusPending, CreatedAt: start, UpdatedAt: start}
+	}
+	// saveRowAs saves the full list on the run's row, for the given job state.
+	saveRowAs := func(ctx context.Context, state rivertype.JobState) error {
+		report, err := json.Marshal(map[string]any{"tests": tests})
+		if err != nil {
+			return fmt.Errorf("encode json: %w", err)
+		}
+		if err := saveRow(ctx, RunStatus(state, tests), report); err != nil {
+			return fmt.Errorf("save run row: %w", err)
+		}
+		return nil
 	}
 	// JobUpdate replaces the whole saved output, so we always save the full list.
 	save := func(i int) error {
@@ -102,7 +151,7 @@ func Run(ctx context.Context, logger *slog.Logger, jobID int64, toRun []Test) er
 		if err != nil {
 			return fmt.Errorf("JobUpdate failed: %w", err)
 		}
-		return nil
+		return saveRowAs(ctx, rivertype.JobStateRunning)
 	}
 	for i := range toRun {
 		if err := save(i); err != nil {
@@ -116,14 +165,21 @@ func Run(ctx context.Context, logger *slog.Logger, jobID int64, toRun []Test) er
 		}
 		status, message := outcome(ctx, t)
 		if ctx.Err() != nil {
-			return ctx.Err() // the job was killed, not a test result
+			// The job was killed, not a test result. River marks the job
+			// cancelled or discarded only after we return, so save that on the
+			// row now (ctx is already done, so use one that is not).
+			if err := saveRowAs(context.WithoutCancel(ctx), rivertype.JobStateCancelled); err != nil {
+				logger.Error("save killed run failed", "err", err, "job_id", jobID)
+			}
+			return ctx.Err()
 		}
 		tests[i].Status, tests[i].Message, tests[i].UpdatedAt = status, message, now()
 		if err := save(i); err != nil {
 			return err
 		}
 	}
-	return nil
+	// River marks the job completed only after we return, so save that now.
+	return saveRowAs(ctx, rivertype.JobStateCompleted)
 }
 
 // outcome runs one check and turns its result (or panic) into a status.

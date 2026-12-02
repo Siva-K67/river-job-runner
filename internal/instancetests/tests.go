@@ -45,6 +45,19 @@ func answersFast(url string) livestatus.Test {
 	})
 }
 
+// slowTest waits 10 seconds, then passes. It makes a run last long enough to
+// watch the live status. Remove it when real tests exist.
+func slowTest() livestatus.Test {
+	return livestatus.NewTest("slow_test", func(ctx context.Context) error {
+		select {
+		case <-time.After(10 * time.Second):
+			return nil
+		case <-ctx.Done():
+			return ctx.Err() // the job was killed or timed out
+		}
+	})
+}
+
 // panics panics on purpose, to show the ERROR status. Remove it when real
 // tests exist.
 func panics() livestatus.Test {
