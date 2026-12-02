@@ -63,7 +63,6 @@ type testResponse struct {
 	URL          string    `json:"url"`
 	InstanceType string    `json:"instance_type"`
 	Status       string    `json:"status"`
-	JobID        int64     `json:"job_id"`
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
 	// Report is the live test results. Empty until the job starts running.
@@ -76,7 +75,6 @@ func newTestResponse(row sqlc.InstanceTestRun) testResponse {
 		URL:          row.Url,
 		InstanceType: row.InstanceType,
 		Status:       row.Status,
-		JobID:        row.JobID,
 		CreatedAt:    row.CreatedAt.UTC(),
 		UpdatedAt:    row.UpdatedAt.UTC(),
 		Report:       row.Report,
@@ -128,7 +126,7 @@ func createTest(ctx context.Context, pool *pgxpool.Pool, riverClient *river.Clie
 		Url:          req.URL,
 		InstanceType: req.InstanceType,
 		JobID:        res.Job.ID,
-		Status:       "queued",
+		Status:       livestatus.StatusQueued,
 	})
 	if err != nil {
 		return sqlc.InstanceTestRun{}, fmt.Errorf("save instance test: %w", err)
@@ -167,7 +165,7 @@ func handleTestStatus(logger *slog.Logger, pool *pgxpool.Pool, riverClient *rive
 			response.WriteInternalError(w, nil)
 			return
 		}
-
+		//check if job is aborted or not and update aborted likewise.
 		job, err := riverClient.JobGet(ctx, row.JobID)
 		if err != nil {
 			logger.Error("get river job failed", "err", err, "id", id, "job_id", row.JobID)

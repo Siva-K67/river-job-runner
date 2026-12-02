@@ -6,7 +6,7 @@ CREATE TABLE instance_test_runs (
     url           TEXT NOT NULL,
     instance_type TEXT NOT NULL CHECK (instance_type IN ('AIU', 'AIP')),
     job_id        BIGINT NOT NULL UNIQUE,
-    status        TEXT NOT NULL CHECK (status IN ('started', 'queued', 'running', 'success', 'failure', 'error')),
+    status        TEXT NOT NULL CHECK (status IN ('QUEUED', 'RUNNING', 'PASS', 'FAIL', 'ERROR')),
     report        JSONB,
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()

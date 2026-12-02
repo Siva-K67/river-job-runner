@@ -15,7 +15,7 @@ func TestOutcome(t *testing.T) {
 		wantStatus  string
 		wantMessage string
 	}{
-		{"pass", func(context.Context) error { return nil }, StatusPass, ""},
+		{"pass", func(context.Context) error { return nil }, StatusPass, "all good"},
 		{"fail", func(context.Context) error { return Failf("expected %d, got %d", 200, 404) }, StatusFail, "expected 200, got 404"},
 		{"other error", func(context.Context) error { return errors.New("boom") }, StatusError, "boom"},
 		{"panic", func(context.Context) error {
@@ -26,7 +26,7 @@ func TestOutcome(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			status, message := outcome(context.Background(), NewTest(tc.name, tc.run))
+			status, message := outcome(context.Background(), NewTest(tc.name, "all good", tc.run))
 			if status != tc.wantStatus || message != tc.wantMessage {
 				t.Errorf("got %s %q, want %s %q", status, message, tc.wantStatus, tc.wantMessage)
 			}
@@ -48,18 +48,18 @@ func TestRunStatus(t *testing.T) {
 		tests []TestStatus
 		want  string
 	}{
-		{"waiting", rivertype.JobStateAvailable, nil, "queued"},
-		{"scheduled", rivertype.JobStateScheduled, nil, "queued"},
-		{"began, no test started", rivertype.JobStateRunning, results("PENDING", "PENDING"), "started"},
-		{"began, no results saved", rivertype.JobStateRunning, nil, "started"},
-		{"first test running", rivertype.JobStateRunning, results("RUNNING", "PENDING"), "running"},
-		{"first test done", rivertype.JobStateRunning, results("PASS", "PENDING"), "running"},
-		{"all pass", rivertype.JobStateCompleted, results("PASS", "PASS"), "success"},
-		{"one fails", rivertype.JobStateCompleted, results("PASS", "FAIL"), "failure"},
-		{"one errors", rivertype.JobStateCompleted, results("PASS", "ERROR"), "error"},
-		{"fail and error", rivertype.JobStateCompleted, results("FAIL", "ERROR", "PASS"), "error"},
-		{"cancelled", rivertype.JobStateCancelled, results("RUNNING", "PENDING"), "error"},
-		{"discarded", rivertype.JobStateDiscarded, results("PASS"), "error"},
+		{"waiting", rivertype.JobStateAvailable, nil, "QUEUED"},
+		{"scheduled", rivertype.JobStateScheduled, nil, "QUEUED"},
+		{"began, no test started", rivertype.JobStateRunning, results("QUEUED", "QUEUED"), "RUNNING"},
+		{"began, no results saved", rivertype.JobStateRunning, nil, "RUNNING"},
+		{"first test running", rivertype.JobStateRunning, results("RUNNING", "QUEUED"), "RUNNING"},
+		{"first test done", rivertype.JobStateRunning, results("PASS", "QUEUED"), "RUNNING"},
+		{"all pass", rivertype.JobStateCompleted, results("PASS", "PASS"), "PASS"},
+		{"one fails", rivertype.JobStateCompleted, results("PASS", "FAIL"), "FAIL"},
+		{"one errors", rivertype.JobStateCompleted, results("PASS", "ERROR"), "ERROR"},
+		{"fail and error", rivertype.JobStateCompleted, results("FAIL", "ERROR", "PASS"), "ERROR"},
+		{"cancelled", rivertype.JobStateCancelled, results("RUNNING", "QUEUED"), "ERROR"},
+		{"discarded", rivertype.JobStateDiscarded, results("PASS"), "ERROR"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

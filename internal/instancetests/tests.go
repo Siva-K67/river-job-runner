@@ -11,7 +11,7 @@ import (
 
 // urlReachable fails if the URL cannot be reached.
 func urlReachable(url string) livestatus.Test {
-	return livestatus.NewTest("url_reachable", func(ctx context.Context) error {
+	return livestatus.NewTest("url_reachable", "url is reachable", func(ctx context.Context) error {
 		_, _, err := get(ctx, url)
 		return err
 	})
@@ -19,7 +19,7 @@ func urlReachable(url string) livestatus.Test {
 
 // goodStatus fails unless the URL answers with HTTP 200.
 func goodStatus(url string) livestatus.Test {
-	return livestatus.NewTest("good_status", func(ctx context.Context) error {
+	return livestatus.NewTest("good_status", "url answered with status 200", func(ctx context.Context) error {
 		status, _, err := get(ctx, url)
 		if err != nil {
 			return err
@@ -33,7 +33,7 @@ func goodStatus(url string) livestatus.Test {
 
 // answersFast fails if the URL takes longer than 2 seconds to answer.
 func answersFast(url string) livestatus.Test {
-	return livestatus.NewTest("answers_fast", func(ctx context.Context) error {
+	return livestatus.NewTest("answers_fast", "url answered in under 2s", func(ctx context.Context) error {
 		_, took, err := get(ctx, url)
 		if err != nil {
 			return err
@@ -48,7 +48,7 @@ func answersFast(url string) livestatus.Test {
 // slowTest waits 10 seconds, then passes. It makes a run last long enough to
 // watch the live status. Remove it when real tests exist.
 func slowTest() livestatus.Test {
-	return livestatus.NewTest("slow_test", func(ctx context.Context) error {
+	return livestatus.NewTest("slow_test", "slow test finished", func(ctx context.Context) error {
 		select {
 		case <-time.After(10 * time.Second):
 			return nil
@@ -61,7 +61,7 @@ func slowTest() livestatus.Test {
 // panics panics on purpose, to show the ERROR status. Remove it when real
 // tests exist.
 func panics() livestatus.Test {
-	return livestatus.NewTest("panics", func(ctx context.Context) error {
+	return livestatus.NewTest("panics", "no panic", func(ctx context.Context) error {
 		var m map[string]int
 		m["x"] = 1
 		return nil

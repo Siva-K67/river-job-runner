@@ -38,7 +38,7 @@ func run(ctx context.Context, _ []string, getenv func(string) string, _, stderr 
 		return err
 	}
 	logger := slog.New(slog.NewTextHandler(stderr, nil))
-	response.SetComponent("river")
+	response.SetComponent("cm")
 
 	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
 	if err != nil {

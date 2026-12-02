@@ -6,7 +6,7 @@ A small Go server that runs tests against a URL in the background and shows the 
 
 You send the server a URL. It starts **one background job** (using [River](https://riverqueue.com), a job queue that stores jobs in Postgres). The job runs all the "instance tests" against that URL, one after another.
 
-While the job runs, the status of every test is saved on the job's database row and on the run's row in `instance_test_runs`. You can read it at any time with `GET /test/{id}`, so you can watch tests go from `PENDING` to `RUNNING` to `PASS`, `FAIL` or `ERROR`.
+While the job runs, the status of every test is saved on the job's database row and on the run's row in `instance_test_runs`. You can read it at any time with `GET /test/{id}`, so you can watch tests go from `QUEUED` to `RUNNING` to `PASS`, `FAIL` or `ERROR`.
 
 The tests today:
 
@@ -85,7 +85,7 @@ Check the server is up:
 Invoke-RestMethod http://localhost:7000/healthz
 ```
 
-Start a test run. The caller is identified by the `x-dhruva-user-id` header. The server saves a row in `instance_test_runs`, queues the job, and answers right away with the row inside `results` (`id`, `url`, `instance_type`, `status`, `job_id`, `created_at`, `updated_at`):
+Start a test run. The caller is identified by the `x-dhruva-user-id` header. The server saves a row in `instance_test_runs`, queues the job, and answers right away with the row inside `results` (`id`, `url`, `instance_type`, `status`, `created_at`, `updated_at`):
 
 ```
 Invoke-RestMethod -Method Post -Uri http://localhost:7000/test -ContentType "application/json" -Headers @{"x-dhruva-user-id"="0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d"} -Body '{"type":"instance","url":"http://localhost:7000/nothing-here","instance_type":"AIU"}'
@@ -105,43 +105,41 @@ Example answer:
 
 ```json
 {
-  "type": "urn:dhruva:river:Success",
+  "type": "urn:dhruva:cm:Success",
   "title": "Success",
   "results": {
     "id": "0192f5a1-2b3c-7d4e-8f5a-6b7c8d9e0f1a",
     "url": "http://localhost:7000/nothing-here",
     "instance_type": "AIU",
-    "status": "error",
-    "job_id": 1,
+    "status": "ERROR",
     "created_at": "2026-11-30T09:26:10.8Z",
     "updated_at": "2026-11-30T09:26:13.99Z",
     "report": {
       "tests": [
-        { "test-name": "url_reachable", "status": "PASS", "createdAt": "2026-11-30T09:26:10.879Z", "updatedAt": "2026-11-30T09:26:11.93Z" },
-        { "test-name": "good_status", "status": "FAIL", "message": "expected status 200, got 404", "createdAt": "2026-11-30T09:26:10.879Z", "updatedAt": "2026-11-30T09:26:12.953Z" },
-        { "test-name": "answers_fast", "status": "PASS", "createdAt": "2026-11-30T09:26:10.879Z", "updatedAt": "2026-11-30T09:26:13.969Z" },
-        { "test-name": "slow_test", "status": "PASS", "createdAt": "2026-11-30T09:26:10.879Z", "updatedAt": "2026-11-30T09:26:23.979Z" },
-        { "test-name": "panics", "status": "ERROR", "message": "panic: assignment to entry in nil map", "createdAt": "2026-11-30T09:26:10.879Z", "updatedAt": "2026-11-30T09:26:13.987Z" }
+        { "test_name": "url_reachable", "status": "PASS", "message": "url is reachable", "created_at": "2026-11-30T09:26:10.879Z", "updated_at": "2026-11-30T09:26:11.93Z" },
+        { "test_name": "good_status", "status": "FAIL", "message": "expected status 200, got 404", "created_at": "2026-11-30T09:26:10.879Z", "updated_at": "2026-11-30T09:26:12.953Z" },
+        { "test_name": "answers_fast", "status": "PASS", "message": "url answered in under 2s", "created_at": "2026-11-30T09:26:10.879Z", "updated_at": "2026-11-30T09:26:13.969Z" },
+        { "test_name": "slow_test", "status": "PASS", "message": "slow test finished", "created_at": "2026-11-30T09:26:10.879Z", "updated_at": "2026-11-30T09:26:23.979Z" },
+        { "test_name": "panics", "status": "ERROR", "message": "panic: assignment to entry in nil map", "created_at": "2026-11-30T09:26:10.879Z", "updated_at": "2026-11-30T09:26:13.987Z" }
       ]
     }
   }
 }
 ```
 
-A run that does not exist, or that belongs to another user, returns 404 (`urn:dhruva:river:NotFound`). A missing or invalid header returns 400. All times are UTC.
+A run that does not exist, or that belongs to another user, returns 404 (`urn:dhruva:cm:NotFound`). A missing or invalid header returns 400. All times are UTC.
 
-The run `status` is one of:
+The run `status` and each test's `status` use the same words:
 
 | Status | Meaning |
 |---|---|
-| `queued` | The job is waiting in the queue |
-| `started` | The job has begun but no test has started yet |
-| `running` | At least one test has started |
-| `success` | The job finished and every test passed |
-| `failure` | The job finished and at least one test failed (an assertion did not hold) |
-| `error` | The job finished and at least one test hit an unexpected error, or the job was cancelled or crashed. `error` wins over `failure`. |
+| `QUEUED` | Waiting (the job is in the queue, or the test has not started yet) |
+| `RUNNING` | The job is running (for a test: it is running now) |
+| `PASS` | The job finished and every test passed |
+| `FAIL` | The job finished and at least one test failed (an assertion did not hold) |
+| `ERROR` | At least one test hit an unexpected error, or the job was cancelled or crashed. `ERROR` wins over `FAIL`. |
 
-Each test inside `report` is `PENDING`, `RUNNING`, `PASS`, `FAIL` or `ERROR`. `createdAt` is when the job started, and `updatedAt` changes when that test finishes.
+Every test inside `report` always has a `message` (for example "url is reachable" or "waiting to run"). `created_at` is when the job started, and `updated_at` changes when that test finishes.
 
 The job updates the row in `instance_test_runs` itself every time a test changes, so `status` and `report` stay current even if nobody calls `GET /test/<id>`. The GET call also re-reads the job from River and saves what it finds, which fixes the row if the job ended in a way the job itself could not report (for example it crashed).
 
@@ -158,17 +156,17 @@ $l = New-Object System.Net.HttpListener; $l.Prefixes.Add("http://127.0.0.1:9000/
 **Window 2:** start a job and watch it in one command (run both parts together so the watch starts straight away):
 
 ```
-$h = @{"x-dhruva-user-id"="0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d"}; $id = (Invoke-RestMethod -Method Post -Uri http://localhost:7000/test -ContentType "application/json" -Headers $h -Body '{"type":"instance","url":"http://127.0.0.1:9000/","instance_type":"AIU"}').results.id; 1..60 | % { $r = Invoke-RestMethod http://localhost:7000/test/$id -Headers $h; "$($r.results.status)  " + (($r.results.report.tests | % { "$($_.'test-name')=$($_.status)" }) -join "  "); Start-Sleep -Milliseconds 250 }
+$h = @{"x-dhruva-user-id"="0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d"}; $id = (Invoke-RestMethod -Method Post -Uri http://localhost:7000/test -ContentType "application/json" -Headers $h -Body '{"type":"instance","url":"http://127.0.0.1:9000/","instance_type":"AIU"}').results.id; 1..60 | % { $r = Invoke-RestMethod http://localhost:7000/test/$id -Headers $h; "$($r.results.status)  " + (($r.results.report.tests | % { "$($_.test_name)=$($_.status)" }) -join "  "); Start-Sleep -Milliseconds 250 }
 ```
 
 You will see output like this:
 
 ```
-running  url_reachable=RUNNING  good_status=PENDING  answers_fast=PENDING  slow_test=PENDING  panics=PENDING
-running  url_reachable=PASS  good_status=RUNNING  answers_fast=PENDING  slow_test=PENDING  panics=PENDING
-running  url_reachable=PASS  good_status=FAIL  answers_fast=RUNNING  slow_test=PENDING  panics=PENDING
-running  url_reachable=PASS  good_status=FAIL  answers_fast=PASS  slow_test=PASS  panics=ERROR
-error  url_reachable=PASS  good_status=FAIL  answers_fast=PASS  slow_test=PASS  panics=ERROR
+RUNNING  url_reachable=RUNNING  good_status=QUEUED  answers_fast=QUEUED  slow_test=QUEUED  panics=QUEUED
+RUNNING  url_reachable=PASS  good_status=RUNNING  answers_fast=QUEUED  slow_test=QUEUED  panics=QUEUED
+RUNNING  url_reachable=PASS  good_status=FAIL  answers_fast=RUNNING  slow_test=QUEUED  panics=QUEUED
+RUNNING  url_reachable=PASS  good_status=FAIL  answers_fast=PASS  slow_test=PASS  panics=ERROR
+ERROR  url_reachable=PASS  good_status=FAIL  answers_fast=PASS  slow_test=PASS  panics=ERROR
 ```
 
 ## Run the automated tests

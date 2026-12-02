@@ -123,7 +123,6 @@ func TestPostTestSavesRow(t *testing.T) {
 		URL          string    `json:"url"`
 		InstanceType string    `json:"instance_type"`
 		Status       string    `json:"status"`
-		JobID        int64     `json:"job_id"`
 		CreatedAt    time.Time `json:"created_at"`
 		UpdatedAt    time.Time `json:"updated_at"`
 	}
@@ -131,7 +130,7 @@ func TestPostTestSavesRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	if out.ID.Version() != 7 || out.URL != "http://127.0.0.1:1" || out.InstanceType != "AIP" ||
-		out.Status != "queued" || out.JobID == 0 || out.CreatedAt.IsZero() || out.UpdatedAt.IsZero() {
+		out.Status != "QUEUED" || out.CreatedAt.IsZero() || out.UpdatedAt.IsZero() {
 		t.Fatalf("unexpected answer: %s", body)
 	}
 
@@ -144,7 +143,7 @@ func TestPostTestSavesRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row.UserID.String() != testUser || row.JobID != out.JobID || row.Url != out.URL || row.InstanceType != "AIP" || row.Status != "queued" {
+	if row.UserID.String() != testUser || row.JobID == 0 || row.Url != out.URL || row.InstanceType != "AIP" || row.Status != "QUEUED" {
 		t.Errorf("saved row does not match: %+v", row)
 	}
 }
@@ -153,16 +152,15 @@ func TestPostTestSavesRow(t *testing.T) {
 type runResponse struct {
 	ID        uuid.UUID `json:"id"`
 	Status    string    `json:"status"`
-	JobID     int64     `json:"job_id"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 	Report    struct {
 		Tests []struct {
-			Name      string    `json:"test-name"`
+			Name      string    `json:"test_name"`
 			Status    string    `json:"status"`
 			Message   string    `json:"message"`
-			CreatedAt time.Time `json:"createdAt"`
-			UpdatedAt time.Time `json:"updatedAt"`
+			CreatedAt time.Time `json:"created_at"`
+			UpdatedAt time.Time `json:"updated_at"`
 		} `json:"tests"`
 	} `json:"report"`
 }
@@ -216,7 +214,7 @@ func waitForRun(t *testing.T, base string, id uuid.UUID) runResponse {
 			t.Fatal(err)
 		}
 		switch got.Status {
-		case "success", "failure", "error":
+		case "PASS", "FAIL", "ERROR":
 			return got
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -232,9 +230,9 @@ func TestGetTestRunsAllInstanceTests(t *testing.T) {
 
 	got := waitForRun(t, base, startRun(t, base, target.URL))
 
-	// The panics test always errors, so the whole run is "error".
-	if got.Status != "error" {
-		t.Errorf("run status = %s, want error", got.Status)
+	// The panics test always errors, so the whole run is ERROR.
+	if got.Status != "ERROR" {
+		t.Errorf("run status = %s, want ERROR", got.Status)
 	}
 	if len(got.Report.Tests) != 5 {
 		t.Fatalf("got %d tests, want 5", len(got.Report.Tests))
@@ -246,6 +244,9 @@ func TestGetTestRunsAllInstanceTests(t *testing.T) {
 		}
 		if tc.Status != want {
 			t.Errorf("test %s = %s, want %s", tc.Name, tc.Status, want)
+		}
+		if tc.Message == "" {
+			t.Errorf("test %s has no message", tc.Name)
 		}
 	}
 	if got.CreatedAt.Location() != time.UTC || got.UpdatedAt.Location() != time.UTC {
@@ -265,7 +266,7 @@ func TestGetTestRunsAllInstanceTests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row.Status != "error" || len(row.Report) == 0 {
+	if row.Status != "ERROR" || len(row.Report) == 0 {
 		t.Errorf("saved row: status = %s, report = %s", row.Status, row.Report)
 	}
 
@@ -296,17 +297,17 @@ func TestWorkerUpdatesRowWithoutGet(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if row.Status == "success" || row.Status == "failure" || row.Status == "error" {
+		if row.Status == "PASS" || row.Status == "FAIL" || row.Status == "ERROR" {
 			break
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	if row.Status != "error" { // the panics test always errors
-		t.Fatalf("row status = %s, want error", row.Status)
+	if row.Status != "ERROR" { // the panics test always errors
+		t.Fatalf("row status = %s, want ERROR", row.Status)
 	}
 	var report struct {
 		Tests []struct {
-			Name   string `json:"test-name"`
+			Name   string `json:"test_name"`
 			Status string `json:"status"`
 		} `json:"tests"`
 	}
@@ -346,7 +347,7 @@ func TestUnreachableURLFailsEveryTest(t *testing.T) {
 	base := startServer(t)
 	got := waitForRun(t, base, startRun(t, base, "http://127.0.0.1:1"))
 
-	if got.Status != "error" || len(got.Report.Tests) != 5 {
+	if got.Status != "ERROR" || len(got.Report.Tests) != 5 {
 		t.Fatalf("status = %s, tests = %d", got.Status, len(got.Report.Tests))
 	}
 	for _, tc := range got.Report.Tests {
@@ -380,8 +381,8 @@ func results(t *testing.T, body []byte) []byte {
 	if err := json.Unmarshal(body, &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Type != "urn:dhruva:river:Success" {
-		t.Fatalf("type = %q, want urn:dhruva:river:Success: %s", env.Type, body)
+	if env.Type != "urn:dhruva:cm:Success" {
+		t.Fatalf("type = %q, want urn:dhruva:cm:Success: %s", env.Type, body)
 	}
 	return env.Results
 }

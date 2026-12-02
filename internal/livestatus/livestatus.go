@@ -2,17 +2,17 @@
 // status JSON on the job's database row, in this shape:
 //
 //	{"tests": [
-//	  {"test-name": "url_reachable", "status": "PASS",    "createdAt": "...", "updatedAt": "..."},
-//	  {"test-name": "good_status",   "status": "FAIL",    "message": "expected status 200, got 404", ...},
-//	  {"test-name": "panics",        "status": "ERROR",   "message": "panic: ...", ...},
-//	  {"test-name": "answers_fast",  "status": "PENDING", ...}
+//	  {"test_name": "url_reachable", "status": "PASS",   "message": "url is reachable", "created_at": "...", "updated_at": "..."},
+//	  {"test_name": "good_status",   "status": "FAIL",   "message": "expected status 200, got 404", ...},
+//	  {"test_name": "panics",        "status": "ERROR",  "message": "panic: ...", ...},
+//	  {"test_name": "answers_fast",  "status": "QUEUED", "message": "waiting to run", ...}
 //	]}
 //
-// Status is PENDING, RUNNING, PASS, FAIL or ERROR:
+// Every test always has a message. Status is QUEUED, RUNNING, PASS, FAIL or ERROR:
 //   - FAIL means the test ran properly and found a problem (the check returns Failf).
 //   - ERROR means something unexpected happened: any other error, or a panic.
 //
-// createdAt is set when the job starts. updatedAt changes when a test finishes.
+// created_at is set when the job starts. updated_at changes when a test finishes.
 // All times are UTC. Every change is saved with Client.JobUpdate, so anyone can
 // read the job while it is still running, and it is also saved on the run's own
 // row in instance_test_runs.
@@ -32,17 +32,19 @@ import (
 )
 
 const (
-	StatusPending = "PENDING"
+	StatusQueued  = "QUEUED"
 	StatusRunning = "RUNNING"
 	StatusPass    = "PASS"
 	StatusFail    = "FAIL"
 	StatusError   = "ERROR"
 )
 
-// Test is one named check inside the job. Run returns nil for PASS,
+// Test is one named check inside the job. PassMessage is the message shown
+// when it passes. Run returns nil for PASS,
 // Failf(...) for FAIL, or any other error (or a panic) for ERROR.
 type Test interface {
 	Name() string
+	PassMessage() string
 	Run(ctx context.Context) error
 }
 
@@ -53,15 +55,18 @@ func (f TestFunc) Run(ctx context.Context) error { return f(ctx) }
 
 // namedTest pairs a name with a test function.
 type namedTest struct {
-	name string
+	name    string
+	passMsg string
 	TestFunc
 }
 
 func (t namedTest) Name() string { return t.name }
 
-// NewTest builds a Test from a name and a function.
-func NewTest(name string, fn func(ctx context.Context) error) Test {
-	return namedTest{name: name, TestFunc: fn}
+func (t namedTest) PassMessage() string { return t.passMsg }
+
+// NewTest builds a Test from a name, the message shown on PASS, and a function.
+func NewTest(name, passMsg string, fn func(ctx context.Context) error) Test {
+	return namedTest{name: name, passMsg: passMsg, TestFunc: fn}
 }
 
 // failure is the error type behind Failf.
@@ -76,49 +81,44 @@ func Failf(format string, args ...any) error {
 
 // TestStatus is one entry of the live status.
 type TestStatus struct {
-	Name      string    `json:"test-name"`
+	Name      string    `json:"test_name"`
 	Status    string    `json:"status"`
-	Message   string    `json:"message,omitempty"`
-	CreatedAt time.Time `json:"createdAt"` // when the job started
-	UpdatedAt time.Time `json:"updatedAt"` // changes when the test finishes
+	Message   string    `json:"message"`
+	CreatedAt time.Time `json:"created_at"` // when the job started
+	UpdatedAt time.Time `json:"updated_at"` // changes when the test finishes
 }
 
 func now() time.Time { return time.Now().UTC().Truncate(time.Millisecond) }
 
 // RunStatus turns the River job state and the test results into the status
-// stored on a run: queued, started, running, success, failure or error.
+// stored on a run: QUEUED, RUNNING, PASS, FAIL or ERROR.
 func RunStatus(state rivertype.JobState, tests []TestStatus) string {
 	switch state {
 	case rivertype.JobStateAvailable, rivertype.JobStatePending,
 		rivertype.JobStateScheduled, rivertype.JobStateRetryable:
-		return "queued"
+		return StatusQueued
 	case rivertype.JobStateRunning:
-		for _, t := range tests {
-			if t.Status != StatusPending {
-				return "running"
-			}
-		}
-		return "started" // the job began but no test has started yet
+		return StatusRunning
 	case rivertype.JobStateCompleted:
-		status := "success"
+		status := StatusPass
 		for _, t := range tests {
 			switch t.Status {
 			case StatusError:
-				return "error" // an error wins over a failure
+				return StatusError // an error wins over a failure
 			case StatusFail:
-				status = "failure"
+				status = StatusFail
 			}
 		}
 		return status
 	default: // cancelled, discarded, or a state we do not know
-		return "error"
+		return StatusError
 	}
 }
 
 // SaveRow stores the run status and the report JSON on the run's database row.
 type SaveRow func(ctx context.Context, status string, report []byte) error
 
-// Run marks every check PENDING, then runs them one after another, marking each
+// Run marks every check QUEUED, then runs them one after another, marking each
 // RUNNING and then PASS, FAIL or ERROR. A failed check or a panic does not stop
 // the job. After every change the status is saved on the River job and, through
 // saveRow, on the run's row. It must be called from inside a River worker's Work
@@ -128,7 +128,7 @@ func Run(ctx context.Context, logger *slog.Logger, jobID int64, toRun []Test, sa
 	start := now()
 	tests := make([]TestStatus, len(toRun))
 	for i, t := range toRun {
-		tests[i] = TestStatus{Name: t.Name(), Status: StatusPending, CreatedAt: start, UpdatedAt: start}
+		tests[i] = TestStatus{Name: t.Name(), Status: StatusQueued, Message: "waiting to run", CreatedAt: start, UpdatedAt: start}
 	}
 	// saveRowAs saves the full list on the run's row, for the given job state.
 	saveRowAs := func(ctx context.Context, state rivertype.JobState) error {
@@ -159,7 +159,7 @@ func Run(ctx context.Context, logger *slog.Logger, jobID int64, toRun []Test, sa
 		}
 	}
 	for i, t := range toRun {
-		tests[i].Status = StatusRunning
+		tests[i].Status, tests[i].Message = StatusRunning, "running"
 		if err := save(i); err != nil {
 			return err
 		}
@@ -193,7 +193,7 @@ func outcome(ctx context.Context, t Test) (status, message string) {
 	var f *failure
 	switch {
 	case err == nil:
-		return StatusPass, ""
+		return StatusPass, t.PassMessage()
 	case errors.As(err, &f):
 		return StatusFail, err.Error()
 	default:
