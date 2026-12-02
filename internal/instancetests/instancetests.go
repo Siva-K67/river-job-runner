@@ -4,6 +4,7 @@ package instancetests
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -13,9 +14,10 @@ import (
 	"cm-river-test/internal/livestatus"
 )
 
-// Args is the River job: run every instance test against URL.
+// Args is the River job: run the tests for InstanceType against URL.
 type Args struct {
-	URL string `json:"url"`
+	URL          string `json:"url"`
+	InstanceType string `json:"instance_type"` // AIU or AIP
 }
 
 func (Args) Kind() string { return "instance_tests" }
@@ -43,12 +45,38 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[Args]) error {
 			Report: report,
 		})
 	}
-	return livestatus.Run(ctx, w.Logger, job.ID, Tests(job.Args.URL), w.TestTimeout, saveRow)
+	tests, err := testsFor(job.Args.InstanceType, job.Args.URL)
+	if err != nil {
+		return err
+	}
+	return livestatus.Run(ctx, w.Logger, job.ID, tests, w.TestTimeout, saveRow)
 }
 
-// Tests returns every instance test for url. To add a test, write a function
-// that returns a livestatus.Test and add it to this list.
-func Tests(url string) []livestatus.Test {
+// testsFor picks the tests for the instance type.
+func testsFor(instanceType, url string) ([]livestatus.Test, error) {
+	if instanceType == "AIU" {
+		return aiuTests(url), nil
+	} else if instanceType == "AIP" {
+		return aipTests(url), nil
+	}
+	return nil, fmt.Errorf("unknown instance type %q", instanceType)
+}
+
+// aiuTests returns every test for an AIU instance. To add a test, write a
+// function that returns a livestatus.Test and add it to this list.
+func aiuTests(url string) []livestatus.Test {
+	return []livestatus.Test{
+		urlReachable(url),
+		goodStatus(url),
+		answersFast(url),
+		slowTest(),
+		panics(),
+	}
+}
+
+// aipTests returns every test for an AIP instance. It is the same as AIU for
+// now and is edited separately when the two differ.
+func aipTests(url string) []livestatus.Test {
 	return []livestatus.Test{
 		urlReachable(url),
 		goodStatus(url),

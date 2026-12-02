@@ -117,7 +117,7 @@ func createTest(ctx context.Context, pool *pgxpool.Pool, riverClient *river.Clie
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op after a successful commit
 
-	res, err := riverClient.InsertTx(ctx, tx, instancetests.Args{URL: req.URL}, nil)
+	res, err := riverClient.InsertTx(ctx, tx, instancetests.Args{URL: req.URL, InstanceType: req.InstanceType}, nil)
 	if err != nil {
 		return sqlc.InstanceTestRun{}, fmt.Errorf("queue job: %w", err)
 	}

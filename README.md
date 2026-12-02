@@ -8,6 +8,8 @@ You send the server a URL. It starts **one background job** (using [River](https
 
 While the job runs, the status of every test is saved on the job's database row and on the run's row in `instance_test_runs`. You can read it at any time with `GET /test/{id}`, so you can watch tests go from `QUEUED` to `RUNNING` to `PASS`, `FAIL` or `ERROR`.
 
+The job runs the tests for the request's `instance_type`: `aiuTests` for `AIU` and `aipTests` for `AIP` (both in `internal/instancetests/instancetests.go`). They are the same list for now.
+
 The tests today:
 
 | Test | What it checks | Result when it goes wrong |
