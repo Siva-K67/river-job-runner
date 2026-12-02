@@ -23,6 +23,10 @@ import (
 	"cm-river-test/internal/instancetests"
 )
 
+// riverSchema is the Postgres schema that holds River's own tables. It is
+// created by the goose migration.
+const riverSchema = "river"
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -47,8 +51,8 @@ func run(ctx context.Context, _ []string, getenv func(string) string, _, stderr 
 	defer pool.Close()
 	driver := riverpgxv5.New(pool)
 
-	// Create River's own tables (safe to run every time).
-	migrator, err := rivermigrate.New(driver, nil)
+	// Create River's own tables in the river schema (safe to run every time).
+	migrator, err := rivermigrate.New(driver, &rivermigrate.Config{Schema: riverSchema})
 	if err != nil {
 		return fmt.Errorf("create river migrator: %w", err)
 	}
@@ -59,6 +63,7 @@ func run(ctx context.Context, _ []string, getenv func(string) string, _, stderr 
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &instancetests.Worker{Logger: logger, Queries: sqlc.New(pool), JobTimeout: cfg.RiverJobTimeout, TestTimeout: cfg.TestTimeout})
 	riverClient, err := river.NewClient(driver, &river.Config{
+		Schema:  riverSchema,
 		Queues:  map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: cfg.RiverMaxWorkers}},
 		Workers: workers,
 

@@ -10,6 +10,9 @@ sql:
         package: sqlc
         out: internal/db/sqlc
         sql_package: pgx/v5
+        # Tables outside the public schema get the schema name as a prefix; keep the short name.
+        rename:
+          testserver_instance_test_run: InstanceTestRun
         overrides:
           - db_type: uuid
             go_type:

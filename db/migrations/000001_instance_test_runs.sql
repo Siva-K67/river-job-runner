@@ -1,6 +1,11 @@
 -- +goose Up
+-- Two schemas: "river" holds River's own tables (the server creates them at
+-- startup) and "testserver" holds this app's tables.
+CREATE SCHEMA IF NOT EXISTS river;
+CREATE SCHEMA testserver;
+
 -- One row per instance test run. job_id points at the River job that runs it.
-CREATE TABLE instance_test_runs (
+CREATE TABLE testserver.instance_test_runs (
     id            UUID PRIMARY KEY DEFAULT uuidv7(),
     asp_id        UUID NOT NULL,
     url           TEXT NOT NULL,
@@ -13,4 +18,6 @@ CREATE TABLE instance_test_runs (
 );
 
 -- +goose Down
-DROP TABLE IF EXISTS instance_test_runs;
+DROP TABLE IF EXISTS testserver.instance_test_runs;
+DROP SCHEMA IF EXISTS testserver;
+-- The river schema is left in place: River's tables live in it.

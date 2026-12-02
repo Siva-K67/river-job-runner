@@ -12,7 +12,7 @@ import (
 )
 
 const createInstanceTestRun = `-- name: CreateInstanceTestRun :one
-INSERT INTO instance_test_runs (asp_id, url, instance_type, job_id, status)
+INSERT INTO testserver.instance_test_runs (asp_id, url, instance_type, job_id, status)
 VALUES ($1, $2, $3, $4, $5)
 RETURNING id, asp_id, url, instance_type, job_id, status, report, created_at, updated_at
 `
@@ -50,7 +50,7 @@ func (q *Queries) CreateInstanceTestRun(ctx context.Context, arg CreateInstanceT
 
 const getInstanceTestRun = `-- name: GetInstanceTestRun :one
 SELECT id, asp_id, url, instance_type, job_id, status, report, created_at, updated_at
-FROM instance_test_runs
+FROM testserver.instance_test_runs
 WHERE id = $1
 `
 
@@ -72,7 +72,7 @@ func (q *Queries) GetInstanceTestRun(ctx context.Context, id uuid.UUID) (Instanc
 }
 
 const updateInstanceTestRun = `-- name: UpdateInstanceTestRun :one
-UPDATE instance_test_runs
+UPDATE testserver.instance_test_runs
 SET status = $1,
     report = $2::jsonb,
     updated_at = CASE
@@ -108,7 +108,7 @@ func (q *Queries) UpdateInstanceTestRun(ctx context.Context, arg UpdateInstanceT
 }
 
 const updateInstanceTestRunByJobID = `-- name: UpdateInstanceTestRunByJobID :exec
-UPDATE instance_test_runs
+UPDATE testserver.instance_test_runs
 SET status = $1,
     report = $2::jsonb,
     updated_at = CASE

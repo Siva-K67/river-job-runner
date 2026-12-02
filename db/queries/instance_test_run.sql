@@ -1,16 +1,16 @@
 -- name: CreateInstanceTestRun :one
-INSERT INTO instance_test_runs (asp_id, url, instance_type, job_id, status)
+INSERT INTO testserver.instance_test_runs (asp_id, url, instance_type, job_id, status)
 VALUES ($1, $2, $3, $4, $5)
 RETURNING id, asp_id, url, instance_type, job_id, status, report, created_at, updated_at;
 
 -- name: GetInstanceTestRun :one
 SELECT id, asp_id, url, instance_type, job_id, status, report, created_at, updated_at
-FROM instance_test_runs
+FROM testserver.instance_test_runs
 WHERE id = $1;
 
 -- name: UpdateInstanceTestRun :one
 -- updated_at only moves when the status or the report actually changed.
-UPDATE instance_test_runs
+UPDATE testserver.instance_test_runs
 SET status = @status,
     report = @report::jsonb,
     updated_at = CASE
@@ -23,7 +23,7 @@ RETURNING id, asp_id, url, instance_type, job_id, status, report, created_at, up
 -- name: UpdateInstanceTestRunByJobID :exec
 -- Used by the River worker while the job runs. updated_at only moves when the
 -- status or the report actually changed.
-UPDATE instance_test_runs
+UPDATE testserver.instance_test_runs
 SET status = @status,
     report = @report::jsonb,
     updated_at = CASE
