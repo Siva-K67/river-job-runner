@@ -27,9 +27,10 @@ func (Args) InsertOpts() river.InsertOpts { return river.InsertOpts{MaxAttempts:
 // on the River job and on the run's row in instance_test_runs.
 type Worker struct {
 	river.WorkerDefaults[Args]
-	Logger     *slog.Logger
-	Queries    *sqlc.Queries
-	JobTimeout time.Duration
+	Logger      *slog.Logger
+	Queries     *sqlc.Queries
+	JobTimeout  time.Duration // the whole job
+	TestTimeout time.Duration // each test
 }
 
 func (w *Worker) Timeout(*river.Job[Args]) time.Duration { return w.JobTimeout }
@@ -42,7 +43,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[Args]) error {
 			Report: report,
 		})
 	}
-	return livestatus.Run(ctx, w.Logger, job.ID, Tests(job.Args.URL), saveRow)
+	return livestatus.Run(ctx, w.Logger, job.ID, Tests(job.Args.URL), w.TestTimeout, saveRow)
 }
 
 // Tests returns every instance test for url. To add a test, write a function

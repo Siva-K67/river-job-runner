@@ -11,8 +11,9 @@
 // Every test always has a message. Status is QUEUED, RUNNING, PASS, FAIL, ERROR or ABORTED:
 //   - FAIL means the test ran properly and found a problem (the check returns Failf).
 //   - ERROR means something unexpected happened: any other error, or a panic.
-//   - ABORTED means the job was killed (timeout, cancel or shutdown) before the
-//     test finished. The message says why.
+//   - ABORTED means the test did not finish: it went over its own time limit
+//     (the next test still runs), or the whole job was killed (job timeout,
+//     cancel or shutdown, and then no more tests run). The message says why.
 //
 // created_at is set when the job starts. updated_at changes when a test finishes.
 // All times are UTC. Every change is saved with Client.JobUpdate, so anyone can
@@ -96,51 +97,61 @@ func now() time.Time { return time.Now().UTC().Truncate(time.Millisecond) }
 // RunStatus turns the River job state and the test results into the status
 // stored on a run: QUEUED, RUNNING, PASS, FAIL, ERROR or ABORTED.
 func RunStatus(state rivertype.JobState, tests []TestStatus) string {
-	aborted := false
-	for _, t := range tests {
-		if t.Status == StatusAborted {
-			aborted = true
-		}
-	}
 	switch state {
 	case rivertype.JobStateAvailable, rivertype.JobStatePending,
 		rivertype.JobStateScheduled, rivertype.JobStateRetryable:
 		return StatusQueued
 	case rivertype.JobStateRunning:
-		if aborted { // killed, River has not marked the job yet
-			return StatusAborted
+		// Nothing unfinished but something aborted: the job was killed (or its
+		// last test timed out) and River has not marked the job yet.
+		if hasStatus(tests, StatusAborted) && !hasStatus(tests, StatusQueued) && !hasStatus(tests, StatusRunning) {
+			return finalStatus(tests)
 		}
 		return StatusRunning
 	case rivertype.JobStateCompleted:
-		status := StatusPass
-		for _, t := range tests {
-			switch t.Status {
-			case StatusError:
-				return StatusError // an error wins over a failure
-			case StatusFail:
-				status = StatusFail
-			}
-		}
-		return status
+		return finalStatus(tests)
 	case rivertype.JobStateCancelled:
 		return StatusAborted
 	default: // discarded (timed out jobs end up here too), or a state we do not know
-		if aborted {
-			return StatusAborted
+		if hasStatus(tests, StatusAborted) {
+			return finalStatus(tests)
 		}
 		return StatusError
 	}
+}
+
+func hasStatus(tests []TestStatus, status string) bool {
+	for _, t := range tests {
+		if t.Status == status {
+			return true
+		}
+	}
+	return false
+}
+
+// finalStatus is the status of a run whose tests are all done. Order of
+// priority: ERROR, then ABORTED, then FAIL, then PASS.
+func finalStatus(tests []TestStatus) string {
+	switch {
+	case hasStatus(tests, StatusError):
+		return StatusError
+	case hasStatus(tests, StatusAborted):
+		return StatusAborted
+	case hasStatus(tests, StatusFail):
+		return StatusFail
+	}
+	return StatusPass
 }
 
 // SaveRow stores the run status and the report JSON on the run's database row.
 type SaveRow func(ctx context.Context, status string, report []byte) error
 
 // Run marks every check QUEUED, then runs them one after another, marking each
-// RUNNING and then PASS, FAIL or ERROR. A failed check or a panic does not stop
-// the job. After every change the status is saved on the River job and, through
+// RUNNING and then PASS, FAIL, ERROR or ABORTED (over its time limit). A failed check or a panic does not stop
+// the job. Each test has its own time limit, testTimeout. After every change the status is saved on the River job and, through
 // saveRow, on the run's row. It must be called from inside a River worker's Work
 // function.
-func Run(ctx context.Context, logger *slog.Logger, jobID int64, toRun []Test, saveRow SaveRow) error {
+func Run(ctx context.Context, logger *slog.Logger, jobID int64, toRun []Test, testTimeout time.Duration, saveRow SaveRow) error {
 	client := river.ClientFromContext[pgx.Tx](ctx)
 	start := now()
 	tests := make([]TestStatus, len(toRun))
@@ -202,13 +213,21 @@ func Run(ctx context.Context, logger *slog.Logger, jobID int64, toRun []Test, sa
 		if err := save(i); err != nil {
 			return err
 		}
-		status, message := outcome(ctx, t)
+		// Each test gets its own time limit. A test that goes over it is
+		// ABORTED and the next test still runs.
+		testCtx, cancelTest := context.WithTimeout(ctx, testTimeout)
+		status, message := outcome(testCtx, t)
+		timedOut := errors.Is(testCtx.Err(), context.DeadlineExceeded)
+		cancelTest()
 		if ctx.Err() != nil {
 			// The job was killed, not a test result. River marks the job
 			// cancelled or discarded only after we return, so abort the
 			// unfinished tests and save that now.
 			abort(ctx, start)
 			return ctx.Err()
+		}
+		if timedOut && status != StatusPass {
+			status, message = StatusAborted, fmt.Sprintf("test timed out after %s", testTimeout)
 		}
 		tests[i].Status, tests[i].Message, tests[i].UpdatedAt = status, message, now()
 		if err := save(i); err != nil {

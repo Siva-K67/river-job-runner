@@ -73,7 +73,8 @@ All settings are environment variables. All are optional. See [.env.example](.en
 | `HTTP_ADDR` | `:8080` | Address the server listens on |
 | `DATABASE_URL` | `postgres://postgres:river@localhost:5434/river` | Postgres connection string |
 | `RIVER_MAX_WORKERS` | `5` | How many jobs run at the same time |
-| `RIVER_JOB_TIMEOUT` | `60s` | A job running longer than this is cancelled |
+| `RIVER_JOB_TIMEOUT` | `5m` | A job running longer than this is cancelled. Keep it larger than the number of tests times `TEST_TIMEOUT` |
+| `TEST_TIMEOUT` | `30s` | One test running longer than this is aborted, and the next test still runs |
 
 ## Use it
 
@@ -138,7 +139,11 @@ The run `status` and each test's `status` use the same words:
 | `PASS` | The job finished and every test passed |
 | `FAIL` | The job finished and at least one test failed (an assertion did not hold) |
 | `ERROR` | At least one test hit an unexpected error, or the job crashed. `ERROR` wins over `FAIL`. |
-| `ABORTED` | The job was killed before it finished: it ran longer than `RIVER_JOB_TIMEOUT`, was cancelled, or the server shut down. The tests that had not finished are `ABORTED` too, and their `message` says why (for example "job timed out after 60s"). |
+| `ABORTED` | A test did not finish. Its `message` says why. Priority when several things happen: `ERROR`, then `ABORTED`, then `FAIL`. |
+
+A test is `ABORTED` in two ways:
+- **One test went over `TEST_TIMEOUT`:** only that test is `ABORTED` ("test timed out after 30s"). The next tests still run.
+- **The whole job was killed** (it ran longer than `RIVER_JOB_TIMEOUT`, was cancelled, or the server shut down): the test that was running and every test that had not started are `ABORTED` ("job timed out after 5m0s"). No more tests run.
 
 Every test inside `report` always has a `message` (for example "url is reachable" or "waiting to run"). `created_at` is when the job started, and `updated_at` changes when that test finishes.
 

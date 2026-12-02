@@ -405,6 +405,34 @@ func TestTimedOutJobIsAborted(t *testing.T) {
 	}
 }
 
+// A test that goes over TEST_TIMEOUT is ABORTED and the next test still runs.
+func TestSlowTestIsAbortedOthersStillRun(t *testing.T) {
+	base := startServerWith(t, map[string]string{"TEST_TIMEOUT": "2s"})
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	defer target.Close()
+
+	got := waitForRun(t, base, startRun(t, base, target.URL))
+	want := map[string]string{
+		"url_reachable": "PASS", "good_status": "PASS", "answers_fast": "PASS",
+		"slow_test": "ABORTED", // takes 10s, limit is 2s
+		"panics":    "ERROR",   // still ran after the abort
+	}
+	if len(got.Report.Tests) != len(want) {
+		t.Fatalf("got %d tests, want %d", len(got.Report.Tests), len(want))
+	}
+	for _, tc := range got.Report.Tests {
+		if tc.Status != want[tc.Name] {
+			t.Errorf("test %s = %s, want %s", tc.Name, tc.Status, want[tc.Name])
+		}
+		if tc.Name == "slow_test" && !strings.Contains(tc.Message, "test timed out after 2s") {
+			t.Errorf("slow_test message = %q", tc.Message)
+		}
+	}
+	if got.Status != "ERROR" { // ERROR wins over ABORTED
+		t.Errorf("run status = %s, want ERROR", got.Status)
+	}
+}
+
 // results returns the "results" part of a success envelope.
 func results(t *testing.T, body []byte) []byte {
 	t.Helper()

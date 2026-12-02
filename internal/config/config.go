@@ -14,6 +14,7 @@ type Config struct {
 
 	RiverMaxWorkers int           // how many jobs River runs at once
 	RiverJobTimeout time.Duration // a job running longer than this is cancelled
+	TestTimeout     time.Duration // one test running longer than this is aborted
 }
 
 // Load reads the config through getenv, so tests can pass their own values.
@@ -22,7 +23,8 @@ func Load(getenv func(string) string) (Config, error) {
 		Addr:            orDefault(getenv("HTTP_ADDR"), ":8080"),
 		DatabaseURL:     orDefault(getenv("DATABASE_URL"), "postgres://postgres:river@localhost:5434/river"),
 		RiverMaxWorkers: 5,
-		RiverJobTimeout: 60 * time.Second,
+		RiverJobTimeout: 5 * time.Minute,
+		TestTimeout:     30 * time.Second,
 	}
 	if v := getenv("RIVER_MAX_WORKERS"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -37,6 +39,13 @@ func Load(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("RIVER_JOB_TIMEOUT must be a duration like 60s, got %q", v)
 		}
 		cfg.RiverJobTimeout = d
+	}
+	if v := getenv("TEST_TIMEOUT"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 {
+			return Config{}, fmt.Errorf("TEST_TIMEOUT must be a duration like 30s, got %q", v)
+		}
+		cfg.TestTimeout = d
 	}
 	return cfg, nil
 }
