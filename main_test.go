@@ -540,3 +540,37 @@ func TestLatestResultPicksMostRecentlyUpdated(t *testing.T) {
 		t.Errorf("got id %s status %s tests %d, want id %s ERROR 5", got.ID, got.Status, len(got.Report.Tests), second)
 	}
 }
+
+// "Latest" means most recently updated, not most recently created. The older
+// run gets a newer updated_at, so it must be the one returned.
+func TestLatestResultUsesUpdatedAtNotCreatedAt(t *testing.T) {
+	base := startServer(t)
+	url := "http://127.0.0.1:1/latest-updated-at"
+	older := startRun(t, base, url)
+	waitForRun(t, base, older)
+	newer := startRun(t, base, url)
+	waitForRun(t, base, newer)
+
+	pool, err := pgxpool.New(context.Background(), testdb.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	_, err = pool.Exec(context.Background(),
+		`UPDATE testserver.instance_test_runs SET updated_at = now() + interval '1 hour' WHERE id = $1`, older)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp, body := postLatest(t, base, latestBody("AIU", testUser, url))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d: %s", resp.StatusCode, body)
+	}
+	var got runResponse
+	if err := json.Unmarshal(results(t, body), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != older {
+		t.Errorf("got run %s, want the older run %s (it has the newest updated_at; newer run is %s)", got.ID, older, newer)
+	}
+}
