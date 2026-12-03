@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/getkin/kin-openapi/openapi3"
+	"github.com/getkin/kin-openapi/openapi3filter"
+	"github.com/getkin/kin-openapi/routers/gorillamux"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -653,4 +657,151 @@ func TestMyLatestResultOnlyOwnRuns(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Every route must be in openapi.yaml: a route missing from the spec is
+// answered with a plain "not found" before it reaches its handler.
+func TestEveryRouteIsInTheSpec(t *testing.T) {
+	base := startServer(t)
+	missing := uuid.NewString()
+
+	do := func(method, path, user, body string) (int, string) {
+		req, err := http.NewRequest(method, base+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if user != "" {
+			req.Header.Set("x-dhruva-user-id", user)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var buf bytes.Buffer
+		buf.ReadFrom(resp.Body)
+		return resp.StatusCode, buf.String()
+	}
+
+	cases := []struct {
+		name, method, path, user, body string
+		status                         int
+		contains                       string
+	}{
+		{"healthz", "GET", "/healthz", "", "", 200, `"ok"`},
+		{"start test", "POST", "/test", testUser, `{"type":"instance","url":"http://127.0.0.1:1","instance_type":"AIP"}`, 202, "QUEUED"},
+		{"get test", "GET", "/test/" + missing, testUser, "", 404, "test run not found"},
+		{"my latest", "POST", "/test/results/latest", testUser, `{"instance_type":"AIP","url":"http://127.0.0.1:1/none"}`, 404, "test run not found"},
+		{"admin latest", "POST", "/admin/test/results/latest", "", fmt.Sprintf(`{"instance_type":"AIP","asp_id":%q,"url":"http://127.0.0.1:1/none"}`, missing), 404, "test run not found"},
+		{"not in the spec", "GET", "/nope", "", "", 404, `"not found"`},
+	}
+	for _, tc := range cases {
+		status, body := do(tc.method, tc.path, tc.user, tc.body)
+		if status != tc.status || !strings.Contains(body, tc.contains) {
+			t.Errorf("%s: status = %d, body = %s; want %d containing %s", tc.name, status, body, tc.status, tc.contains)
+		}
+	}
+}
+
+// The spec rejects a request with the wrong shape before the handler runs.
+func TestSpecRejectsWrongShape(t *testing.T) {
+	base := startServer(t)
+
+	resp, body := postTest(t, base, `{"type":"instance","url":5,"instance_type":"AIP"}`)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("url as a number: status = %d, want 400: %s", resp.StatusCode, body)
+	}
+	resp, body = postTestAs(t, base, "", `{"type":"instance","url":"http://example.test","instance_type":"AIP"}`)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("missing header: status = %d, want 400: %s", resp.StatusCode, body)
+	}
+	resp, body = postLatest(t, base, `[]`)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("body is an array: status = %d, want 400: %s", resp.StatusCode, body)
+	}
+}
+
+// Every real response must match the response schemas in openapi.yaml, so
+// the spec stays correct when a handler changes.
+func TestResponsesMatchTheSpec(t *testing.T) {
+	base := startServer(t)
+	doc, err := openapi3.NewLoader().LoadFromFile("openapi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc.Servers = nil
+	router, err := gorillamux.NewRouter(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// call sends one request and checks the answer against the spec.
+	call := func(name, method, path, user, body string, wantStatus int) []byte {
+		t.Helper()
+		req, err := http.NewRequest(method, base+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if user != "" {
+			req.Header.Set("x-dhruva-user-id", user)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		got, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != wantStatus {
+			t.Fatalf("%s: status = %d, want %d: %s", name, resp.StatusCode, wantStatus, got)
+		}
+		route, pathParams, err := router.FindRoute(req)
+		if err != nil {
+			t.Fatalf("%s: route not in spec: %v", name, err)
+		}
+		err = openapi3filter.ValidateResponse(context.Background(), &openapi3filter.ResponseValidationInput{
+			RequestValidationInput: &openapi3filter.RequestValidationInput{
+				Request:    req,
+				PathParams: pathParams,
+				Route:      route,
+				Options:    &openapi3filter.Options{AuthenticationFunc: openapi3filter.NoopAuthenticationFunc},
+			},
+			Status:  resp.StatusCode,
+			Header:  resp.Header,
+			Body:    io.NopCloser(bytes.NewReader(got)),
+			Options: &openapi3filter.Options{IncludeResponseStatus: true},
+		})
+		if err != nil {
+			t.Errorf("%s: response does not match the spec: %v: %s", name, err, got)
+		}
+		return got
+	}
+
+	url := "http://127.0.0.1:1/spec-check"
+	call("healthz", "GET", "/healthz", "", "", 200)
+	call("start test (bad body)", "POST", "/test", testUser, `{"type":"x","url":"nope","instance_type":"XYZ"}`, 400)
+	call("start test (wrong shape)", "POST", "/test", testUser, `{"type":"instance","url":5,"instance_type":"AIP"}`, 400)
+	call("start test (no header)", "POST", "/test", "", `{"type":"instance","url":"http://127.0.0.1:1","instance_type":"AIP"}`, 400)
+	call("admin latest (body is an array)", "POST", "/admin/test/results/latest", "", `[]`, 400)
+
+	started := call("start test", "POST", "/test", testUser, fmt.Sprintf(`{"type":"instance","url":%q,"instance_type":"AIU"}`, url), 202)
+	var out struct {
+		Results runResponse `json:"results"`
+	}
+	if err := json.Unmarshal(started, &out); err != nil {
+		t.Fatal(err)
+	}
+	id := out.Results.ID
+	waitForRun(t, base, id)
+
+	call("get test", "GET", "/test/"+id.String(), testUser, "", 200)
+	call("get test (not found)", "GET", "/test/"+uuid.NewString(), testUser, "", 404)
+	call("get test (bad header)", "GET", "/test/"+id.String(), "nope", "", 400)
+	call("my latest", "POST", "/test/results/latest", testUser, fmt.Sprintf(`{"instance_type":"AIU","url":%q}`, url), 200)
+	call("my latest (not found)", "POST", "/test/results/latest", testUser, fmt.Sprintf(`{"instance_type":"AIP","url":%q}`, url), 404)
+	call("my latest (bad body)", "POST", "/test/results/latest", testUser, `{"instance_type":"XYZ","url":"nope"}`, 400)
+	call("admin latest", "POST", "/admin/test/results/latest", "", fmt.Sprintf(`{"instance_type":"AIU","asp_id":%q,"url":%q}`, testUser, url), 200)
+	call("admin latest (not found)", "POST", "/admin/test/results/latest", "", fmt.Sprintf(`{"instance_type":"AIP","asp_id":%q,"url":%q}`, testUser, url), 404)
+	call("admin latest (bad body)", "POST", "/admin/test/results/latest", "", `{"instance_type":"XYZ","asp_id":"nope","url":"nope"}`, 400)
 }

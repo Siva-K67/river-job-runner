@@ -11,6 +11,7 @@ import (
 type Config struct {
 	Addr        string // HTTP listen address
 	DatabaseURL string // Postgres connection string
+	OpenAPIPath string // the OpenAPI spec file that requests are checked against
 
 	RiverMaxWorkers int           // how many jobs River runs at once
 	RiverJobTimeout time.Duration // a job running longer than this is cancelled
@@ -22,6 +23,7 @@ func Load(getenv func(string) string) (Config, error) {
 	cfg := Config{
 		Addr:            orDefault(getenv("HTTP_ADDR"), ":8080"),
 		DatabaseURL:     orDefault(getenv("DATABASE_URL"), "postgres://postgres:river@localhost:5434/river"),
+		OpenAPIPath:     orDefault(getenv("OPENAPI_PATH"), "openapi.yaml"),
 		RiverMaxWorkers: 5,
 		RiverJobTimeout: 5 * time.Minute,
 		TestTimeout:     30 * time.Second,

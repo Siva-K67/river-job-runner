@@ -21,6 +21,7 @@ import (
 	"cm-river-test/internal/config"
 	"cm-river-test/internal/db/sqlc"
 	"cm-river-test/internal/instancetests"
+	"cm-river-test/internal/openapi"
 )
 
 // riverSchema is the Postgres schema that holds River's own tables. It is
@@ -79,7 +80,12 @@ func run(ctx context.Context, _ []string, getenv func(string) string, _, stderr 
 		return fmt.Errorf("start river client: %w", err)
 	}
 
-	srv := &http.Server{Addr: cfg.Addr, Handler: api.NewServer(logger, pool, riverClient)}
+	spec, err := openapi.Load(logger, cfg.OpenAPIPath, writeSpecError)
+	if err != nil {
+		return err
+	}
+
+	srv := &http.Server{Addr: cfg.Addr, Handler: api.NewServer(logger, pool, riverClient, spec)}
 	serverErr := make(chan error, 1)
 	go func() {
 		logger.Info("listening", "addr", cfg.Addr)
@@ -104,4 +110,13 @@ func run(ctx context.Context, _ []string, getenv func(string) string, _, stderr 
 		return fmt.Errorf("stop river client: %w", err)
 	}
 	return nil
+}
+
+// writeSpecError writes the response for a request the OpenAPI check rejected.
+func writeSpecError(w http.ResponseWriter, status int, message string) {
+	if status == http.StatusNotFound {
+		response.WriteProblem(w, response.NotFound, message)
+		return
+	}
+	response.WriteProblem(w, response.BadRequest, message)
 }

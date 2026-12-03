@@ -1,0 +1,595 @@
+openapi: 3.0.3
+info:
+  title: Instance test runner
+  version: 1.0.0
+  description: |
+    Runs a set of tests against an AIP or AIU instance URL in the background and
+    shows the results live.
+
+    The server checks the basic shape of each request against this file: the
+    body is a JSON object, the fields have the right type and the
+    x-dhruva-user-id header is present. The handlers then check the values
+    (allowed instance_type, UUID format, URL format) and report every problem
+    at once in the "context" of a 400 response.
+
+    A request with the wrong shape (a wrong field type, a missing header, a
+    body that is not a JSON object) is rejected before the handler and gets a
+    400 with only "detail". A path that is not listed here gets a 404 with the
+    detail "not found". A known path called with another HTTP method gets the
+    same 404.
+
+    Send request bodies as application/json.
+
+    Every run lists all of its tests, in the order they run: url_reachable,
+    good_status, answers_fast, slow_test, panics. slow_test and panics are
+    demo tests, and panics always ends as ERROR, so a finished run is
+    currently always ERROR. PASS and FAIL are possible run statuses once the
+    demo tests are removed.
+servers:
+  - url: http://localhost:8080
+
+paths:
+  /healthz:
+    get:
+      summary: Readiness check
+      operationId: healthz
+      responses:
+        "200":
+          description: The server is up.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+              example:
+                type: urn:dhruva:cm:Success
+                title: Success
+                results:
+                  status: ok
+
+  /test:
+    post:
+      summary: Start a test run
+      description: |
+        Queues one background job that runs all tests for the instance type
+        against the URL. The run is saved for the caller from the
+        x-dhruva-user-id header. Read its progress with GET /test/{id}.
+      operationId: startTest
+      parameters:
+        - $ref: "#/components/parameters/UserID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StartTestRequest"
+            example:
+              type: instance
+              url: https://aip.example.com
+              instance_type: AIP
+      responses:
+        "202":
+          description: The job is queued.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TestRunResponse"
+              example:
+                type: urn:dhruva:cm:Success
+                title: Success
+                results:
+                  id: 0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d
+                  url: https://aip.example.com
+                  instance_type: AIP
+                  status: QUEUED
+                  created_at: "2026-12-03T06:00:09.319608Z"
+                  updated_at: "2026-12-03T06:00:09.319608Z"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /test/{id}:
+    get:
+      summary: Get one run with its live test results
+      description: |
+        Returns a run of the caller. An unknown id and another user's run both
+        answer 404.
+      operationId: getTest
+      parameters:
+        - $ref: "#/components/parameters/UserID"
+        - name: id
+          in: path
+          required: true
+          description: The id returned by POST /test.
+          schema:
+            type: string
+          example: 0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d
+      responses:
+        "200":
+          description: The run and its report.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TestRunResponse"
+              examples:
+                finished:
+                  summary: Run finished with an error
+                  value:
+                    type: urn:dhruva:cm:Success
+                    title: Success
+                    results:
+                      id: 0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d
+                      url: https://aip.example.com
+                      instance_type: AIP
+                      status: ERROR
+                      created_at: "2026-12-03T06:00:09.319608Z"
+                      updated_at: "2026-12-03T06:00:19.460315Z"
+                      report:
+                        tests:
+                          - test_name: url_reachable
+                            status: PASS
+                            message: url is reachable
+                            created_at: "2026-12-03T06:00:09.415Z"
+                            updated_at: "2026-12-03T06:00:09.43Z"
+                          - test_name: good_status
+                            status: PASS
+                            message: url answered with status 200
+                            created_at: "2026-12-03T06:00:09.415Z"
+                            updated_at: "2026-12-03T06:00:09.437Z"
+                          - test_name: answers_fast
+                            status: PASS
+                            message: url answered in under 2s
+                            created_at: "2026-12-03T06:00:09.415Z"
+                            updated_at: "2026-12-03T06:00:09.441Z"
+                          - test_name: slow_test
+                            status: PASS
+                            message: slow test finished
+                            created_at: "2026-12-03T06:00:09.415Z"
+                            updated_at: "2026-12-03T06:00:19.445Z"
+                          - test_name: panics
+                            status: ERROR
+                            message: "panic: assignment to entry in nil map"
+                            created_at: "2026-12-03T06:00:09.415Z"
+                            updated_at: "2026-12-03T06:00:19.454Z"
+                running:
+                  summary: Run still in progress
+                  value:
+                    type: urn:dhruva:cm:Success
+                    title: Success
+                    results:
+                      id: 0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d
+                      url: https://aip.example.com
+                      instance_type: AIP
+                      status: RUNNING
+                      created_at: "2026-12-03T06:00:09.319608Z"
+                      updated_at: "2026-12-03T06:00:09.441Z"
+                      report:
+                        tests:
+                          - test_name: url_reachable
+                            status: PASS
+                            message: url is reachable
+                            created_at: "2026-12-03T06:00:09.415Z"
+                            updated_at: "2026-12-03T06:00:09.43Z"
+                          - test_name: good_status
+                            status: PASS
+                            message: url answered with status 200
+                            created_at: "2026-12-03T06:00:09.415Z"
+                            updated_at: "2026-12-03T06:00:09.437Z"
+                          - test_name: answers_fast
+                            status: PASS
+                            message: url answered in under 2s
+                            created_at: "2026-12-03T06:00:09.415Z"
+                            updated_at: "2026-12-03T06:00:09.441Z"
+                          - test_name: slow_test
+                            status: RUNNING
+                            message: running
+                            created_at: "2026-12-03T06:00:09.415Z"
+                            updated_at: "2026-12-03T06:00:09.441Z"
+                          - test_name: panics
+                            status: QUEUED
+                            message: waiting to run
+                            created_at: "2026-12-03T06:00:09.415Z"
+                            updated_at: "2026-12-03T06:00:09.415Z"
+                aborted:
+                  summary: Job ran past its time limit and was killed
+                  value:
+                    type: urn:dhruva:cm:Success
+                    title: Success
+                    results:
+                      id: 0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d
+                      url: https://aip.example.com
+                      instance_type: AIP
+                      status: ABORTED
+                      created_at: "2026-12-03T06:00:09.319608Z"
+                      updated_at: "2026-12-03T06:05:09.5Z"
+                      report:
+                        tests:
+                          - test_name: url_reachable
+                            status: PASS
+                            message: url is reachable
+                            created_at: "2026-12-03T06:00:09.415Z"
+                            updated_at: "2026-12-03T06:00:09.43Z"
+                          - test_name: good_status
+                            status: PASS
+                            message: url answered with status 200
+                            created_at: "2026-12-03T06:00:09.415Z"
+                            updated_at: "2026-12-03T06:00:09.437Z"
+                          - test_name: answers_fast
+                            status: PASS
+                            message: url answered in under 2s
+                            created_at: "2026-12-03T06:00:09.415Z"
+                            updated_at: "2026-12-03T06:00:09.441Z"
+                          - test_name: slow_test
+                            status: ABORTED
+                            message: job timed out after 5m0s
+                            created_at: "2026-12-03T06:00:09.415Z"
+                            updated_at: "2026-12-03T06:05:09.5Z"
+                          - test_name: panics
+                            status: ABORTED
+                            message: job timed out after 5m0s
+                            created_at: "2026-12-03T06:00:09.415Z"
+                            updated_at: "2026-12-03T06:05:09.5Z"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /test/results/latest:
+    post:
+      summary: Get the caller's latest run for an instance type and URL
+      description: |
+        Returns the run with the newest updated_at for the caller (from the
+        x-dhruva-user-id header), the instance type and the URL. Runs of other
+        users are never matched. It only reads; it never starts a run.
+      operationId: getMyLatestTestResult
+      parameters:
+        - $ref: "#/components/parameters/UserID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LatestRequest"
+            example:
+              instance_type: AIP
+              url: https://aip.example.com
+      responses:
+        "200":
+          description: The latest run and its report.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TestRunResponse"
+              example:
+                type: urn:dhruva:cm:Success
+                title: Success
+                results:
+                  id: 0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d
+                  url: https://aip.example.com
+                  instance_type: AIP
+                  status: ERROR
+                  created_at: "2026-12-03T06:00:09.319608Z"
+                  updated_at: "2026-12-03T06:00:19.460315Z"
+                  report:
+                    tests:
+                      - test_name: url_reachable
+                        status: PASS
+                        message: url is reachable
+                        created_at: "2026-12-03T06:00:09.415Z"
+                        updated_at: "2026-12-03T06:00:09.43Z"
+                      - test_name: good_status
+                        status: PASS
+                        message: url answered with status 200
+                        created_at: "2026-12-03T06:00:09.415Z"
+                        updated_at: "2026-12-03T06:00:09.437Z"
+                      - test_name: answers_fast
+                        status: PASS
+                        message: url answered in under 2s
+                        created_at: "2026-12-03T06:00:09.415Z"
+                        updated_at: "2026-12-03T06:00:09.441Z"
+                      - test_name: slow_test
+                        status: PASS
+                        message: slow test finished
+                        created_at: "2026-12-03T06:00:09.415Z"
+                        updated_at: "2026-12-03T06:00:19.445Z"
+                      - test_name: panics
+                        status: ERROR
+                        message: "panic: assignment to entry in nil map"
+                        created_at: "2026-12-03T06:00:09.415Z"
+                        updated_at: "2026-12-03T06:00:19.454Z"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /admin/test/results/latest:
+    post:
+      summary: Get the latest run of any ASP for an instance type and URL
+      description: |
+        Admin view. Returns the run with the newest updated_at for the given
+        asp_id, instance type and URL. It only reads; it never starts a run.
+      operationId: getLatestTestResult
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminLatestRequest"
+            example:
+              instance_type: AIP
+              asp_id: 0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d
+              url: https://aip.example.com
+      responses:
+        "200":
+          description: The latest run and its report.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TestRunResponse"
+              example:
+                type: urn:dhruva:cm:Success
+                title: Success
+                results:
+                  id: 0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d
+                  url: https://aip.example.com
+                  instance_type: AIP
+                  status: ERROR
+                  created_at: "2026-12-03T06:00:09.319608Z"
+                  updated_at: "2026-12-03T06:00:19.460315Z"
+                  report:
+                    tests:
+                      - test_name: url_reachable
+                        status: FAIL
+                        message: "cannot reach https://aip.example.com"
+                        created_at: "2026-12-03T06:00:09.415Z"
+                        updated_at: "2026-12-03T06:00:09.43Z"
+                      - test_name: good_status
+                        status: FAIL
+                        message: "cannot reach https://aip.example.com"
+                        created_at: "2026-12-03T06:00:09.415Z"
+                        updated_at: "2026-12-03T06:00:09.437Z"
+                      - test_name: answers_fast
+                        status: FAIL
+                        message: "cannot reach https://aip.example.com"
+                        created_at: "2026-12-03T06:00:09.415Z"
+                        updated_at: "2026-12-03T06:00:09.441Z"
+                      - test_name: slow_test
+                        status: PASS
+                        message: slow test finished
+                        created_at: "2026-12-03T06:00:09.415Z"
+                        updated_at: "2026-12-03T06:00:19.445Z"
+                      - test_name: panics
+                        status: ERROR
+                        message: "panic: assignment to entry in nil map"
+                        created_at: "2026-12-03T06:00:09.415Z"
+                        updated_at: "2026-12-03T06:00:19.454Z"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+components:
+  parameters:
+    UserID:
+      name: x-dhruva-user-id
+      in: header
+      required: true
+      description: The caller's id, a UUID. Its format is checked by the handler.
+      schema:
+        type: string
+      example: 0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d
+
+  schemas:
+    StartTestRequest:
+      type: object
+      description: |
+        All three fields are required. type must be "instance", instance_type
+        must be "AIU" or "AIP", and url must be a full http or https URL. The
+        handler checks the values and lists every problem at once.
+        The fields are not listed under required in this schema, because the
+        handler reports every missing or wrong field at once.
+      properties:
+        type:
+          type: string
+          example: instance
+        url:
+          type: string
+          example: https://aip.example.com
+        instance_type:
+          type: string
+          example: AIP
+
+    LatestRequest:
+      type: object
+      description: |
+        Both fields are required. instance_type must be "AIU" or "AIP" and url
+        must be a full http or https URL.
+        The fields are not listed under required in this schema, because the
+        handler reports every missing or wrong field at once.
+      properties:
+        instance_type:
+          type: string
+          example: AIP
+        url:
+          type: string
+          example: https://aip.example.com
+
+    AdminLatestRequest:
+      type: object
+      description: |
+        All three fields are required. instance_type must be "AIU" or "AIP",
+        asp_id must be a UUID and url must be a full http or https URL.
+        The fields are not listed under required in this schema, because the
+        handler reports every missing or wrong field at once.
+      properties:
+        instance_type:
+          type: string
+          example: AIP
+        asp_id:
+          type: string
+          example: 0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d
+        url:
+          type: string
+          example: https://aip.example.com
+
+    HealthResponse:
+      type: object
+      required: [type, title, results]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        results:
+          type: object
+          required: [status]
+          properties:
+            status:
+              type: string
+
+    TestRunResponse:
+      type: object
+      required: [type, title, results]
+      properties:
+        type:
+          type: string
+          example: urn:dhruva:cm:Success
+        title:
+          type: string
+          example: Success
+        results:
+          $ref: "#/components/schemas/TestRun"
+
+    TestRun:
+      type: object
+      required: [id, url, instance_type, status, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        url:
+          type: string
+        instance_type:
+          type: string
+          enum: [AIU, AIP]
+        status:
+          $ref: "#/components/schemas/Status"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        report:
+          description: |
+            The live test results. Left out of the POST /test answer. After the
+            job starts it lists every test, in the order they run.
+          type: object
+          required: [tests]
+          properties:
+            tests:
+              type: array
+              items:
+                $ref: "#/components/schemas/TestResult"
+
+    TestResult:
+      type: object
+      required: [test_name, status, message, created_at, updated_at]
+      properties:
+        test_name:
+          type: string
+        status:
+          $ref: "#/components/schemas/Status"
+        message:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    Status:
+      type: string
+      description: |
+        QUEUED and RUNNING are in progress. PASS, FAIL, ERROR and ABORTED are
+        final. FAIL means a test found a problem, ERROR means something
+        unexpected happened (like a panic) and ABORTED means the job or test
+        ran past its time limit and was killed.
+      enum: [QUEUED, RUNNING, PASS, FAIL, ERROR, ABORTED]
+
+    Problem:
+      type: object
+      required: [type, title, detail]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        detail:
+          type: string
+        context:
+          type: object
+          additionalProperties:
+            type: string
+
+  responses:
+    BadRequest:
+      description: |
+        The request is not valid. Read detail always and context only when it
+        is present.
+
+        When the shape is right but a value is wrong, context lists every
+        problem by field name. When the shape is wrong (a wrong field type, a
+        missing header, a body that is not a JSON object), the request is
+        rejected before the handler and only detail is set.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          examples:
+            wrong_value:
+              summary: A value is wrong. Every problem is in context.
+              value:
+                type: urn:dhruva:cm:BadRequest
+                title: Bad Request
+                detail: the request is not valid
+                context:
+                  instance_type: must be "AIU" or "AIP"
+                  url: must be a full http or https URL
+            wrong_shape:
+              summary: The shape is wrong. There is no context.
+              value:
+                type: urn:dhruva:cm:BadRequest
+                title: Bad Request
+                detail: "url: value must be a string"
+
+    NotFound:
+      description: |
+        No run matches. The answer is the same for a run that does not exist
+        and for one that belongs to another user.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: urn:dhruva:cm:NotFound
+            title: Not Found
+            detail: test run not found
+
+    InternalError:
+      description: Something went wrong on the server.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: urn:dhruva:cm:InternalError
+            title: Internal error
+            detail: the request could not be completed
