@@ -28,8 +28,9 @@ func TestCreateAndGetInstanceTestRun(t *testing.T) {
 	q := sqlc.New(newPool(t))
 
 	user := uuid.New()
+	org := uuid.New()
 	created, err := q.CreateInstanceTestRun(ctx, sqlc.CreateInstanceTestRunParams{
-		AspID: user, Url: "http://example.test", InstanceType: "AIU", JobID: 101, Status: "QUEUED",
+		AspID: user, OrganizationID: org, Url: "http://example.test", InstanceType: "AIU", JobID: 101, Status: "QUEUED",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -48,7 +49,7 @@ func TestCreateAndGetInstanceTestRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.AspID != user || got.Url != "http://example.test" || got.InstanceType != "AIU" || got.JobID != 101 || got.Status != "QUEUED" {
+	if got.AspID != user || got.OrganizationID != org || got.Url != "http://example.test" || got.InstanceType != "AIU" || got.JobID != 101 || got.Status != "QUEUED" {
 		t.Errorf("got %+v", got)
 	}
 }
@@ -57,7 +58,7 @@ func TestInstanceTestRunsRejectsBadValues(t *testing.T) {
 	ctx := context.Background()
 	q := sqlc.New(newPool(t))
 
-	base := sqlc.CreateInstanceTestRunParams{AspID: uuid.New(), Url: "http://example.test", InstanceType: "AIP", JobID: 201, Status: "RUNNING"}
+	base := sqlc.CreateInstanceTestRunParams{AspID: uuid.New(), OrganizationID: uuid.New(), Url: "http://example.test", InstanceType: "AIP", JobID: 201, Status: "RUNNING"}
 
 	badType := base
 	badType.InstanceType = "XYZ"

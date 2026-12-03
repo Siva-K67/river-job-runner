@@ -66,6 +66,7 @@ paths:
               type: instance
               url: https://aip.example.com
               instance_type: AIP
+              organization_id: 0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f
       responses:
         "202":
           description: The job is queued.
@@ -78,6 +79,7 @@ paths:
                 title: Success
                 results:
                   id: 0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d
+                  organization_id: 0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f
                   url: https://aip.example.com
                   instance_type: AIP
                   status: QUEUED
@@ -119,6 +121,7 @@ paths:
                     title: Success
                     results:
                       id: 0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d
+                      organization_id: 0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f
                       url: https://aip.example.com
                       instance_type: AIP
                       status: ERROR
@@ -158,6 +161,7 @@ paths:
                     title: Success
                     results:
                       id: 0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d
+                      organization_id: 0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f
                       url: https://aip.example.com
                       instance_type: AIP
                       status: RUNNING
@@ -197,6 +201,7 @@ paths:
                     title: Success
                     results:
                       id: 0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d
+                      organization_id: 0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f
                       url: https://aip.example.com
                       instance_type: AIP
                       status: ABORTED
@@ -267,6 +272,7 @@ paths:
                 title: Success
                 results:
                   id: 0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d
+                  organization_id: 0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f
                   url: https://aip.example.com
                   instance_type: AIP
                   status: ERROR
@@ -308,10 +314,11 @@ paths:
 
   /admin/test/results/latest:
     post:
-      summary: Get the latest run of any ASP for an instance type and URL
+      summary: Get an organization's latest run for an instance type and URL
       description: |
         Admin view. Returns the run with the newest updated_at for the given
-        asp_id, instance type and URL. It only reads; it never starts a run.
+        organization_id, instance type and URL, whichever user started it. It
+        only reads; it never starts a run.
       operationId: getLatestTestResult
       requestBody:
         required: true
@@ -321,7 +328,7 @@ paths:
               $ref: "#/components/schemas/AdminLatestRequest"
             example:
               instance_type: AIP
-              asp_id: 0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d
+              organization_id: 0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f
               url: https://aip.example.com
       responses:
         "200":
@@ -335,6 +342,7 @@ paths:
                 title: Success
                 results:
                   id: 0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d
+                  organization_id: 0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f
                   url: https://aip.example.com
                   instance_type: AIP
                   status: ERROR
@@ -389,9 +397,10 @@ components:
     StartTestRequest:
       type: object
       description: |
-        All three fields are required. type must be "instance", instance_type
-        must be "AIU" or "AIP", and url must be a full http or https URL. The
-        handler checks the values and lists every problem at once.
+        All four fields are required. type must be "instance", instance_type
+        must be "AIU" or "AIP", url must be a full http or https URL and
+        organization_id must be a UUID. The handler checks the values and lists
+        every problem at once.
         The fields are not listed under required in this schema, because the
         handler reports every missing or wrong field at once.
       properties:
@@ -404,6 +413,9 @@ components:
         instance_type:
           type: string
           example: AIP
+        organization_id:
+          type: string
+          example: 0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f
 
     LatestRequest:
       type: object
@@ -424,16 +436,16 @@ components:
       type: object
       description: |
         All three fields are required. instance_type must be "AIU" or "AIP",
-        asp_id must be a UUID and url must be a full http or https URL.
+        organization_id must be a UUID and url must be a full http or https URL.
         The fields are not listed under required in this schema, because the
         handler reports every missing or wrong field at once.
       properties:
         instance_type:
           type: string
           example: AIP
-        asp_id:
+        organization_id:
           type: string
-          example: 0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d
+          example: 0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f
         url:
           type: string
           example: https://aip.example.com
@@ -468,9 +480,12 @@ components:
 
     TestRun:
       type: object
-      required: [id, url, instance_type, status, created_at, updated_at]
+      required: [id, organization_id, url, instance_type, status, created_at, updated_at]
       properties:
         id:
+          type: string
+          format: uuid
+        organization_id:
           type: string
           format: uuid
         url:

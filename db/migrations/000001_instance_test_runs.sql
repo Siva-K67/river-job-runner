@@ -6,15 +6,16 @@ CREATE SCHEMA testserver;
 
 -- One row per instance test run. job_id points at the River job that runs it.
 CREATE TABLE testserver.instance_test_runs (
-    id            UUID PRIMARY KEY DEFAULT uuidv7(),
-    asp_id        UUID NOT NULL,
-    url           TEXT NOT NULL,
-    instance_type TEXT NOT NULL CHECK (instance_type IN ('AIU', 'AIP')),
-    job_id        BIGINT NOT NULL UNIQUE,
-    status        TEXT NOT NULL CHECK (status IN ('QUEUED', 'RUNNING', 'PASS', 'FAIL', 'ERROR', 'ABORTED')),
-    report        JSONB,
-    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+    id              UUID PRIMARY KEY DEFAULT uuidv7(),
+    asp_id          UUID NOT NULL,
+    organization_id UUID NOT NULL,
+    url             TEXT NOT NULL,
+    instance_type   TEXT NOT NULL CHECK (instance_type IN ('AIU', 'AIP')),
+    job_id          BIGINT NOT NULL UNIQUE,
+    status          TEXT NOT NULL CHECK (status IN ('QUEUED', 'RUNNING', 'PASS', 'FAIL', 'ERROR', 'ABORTED')),
+    report          JSONB,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 -- +goose Down

@@ -74,6 +74,9 @@ func startServerWith(t *testing.T, extra map[string]string) string {
 
 const testUser = "0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d"
 
+// testOrg is the organization_id sent with every POST /test in these tests.
+const testOrg = "0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f"
+
 // postTest sends POST /test as testUser.
 func postTest(t *testing.T, base, body string) (*http.Response, []byte) {
 	t.Helper()
@@ -103,7 +106,7 @@ func postTestAs(t *testing.T, base, user, body string) (*http.Response, []byte) 
 
 func TestPostTestValidation(t *testing.T) {
 	base := startServer(t)
-	resp, body := postTestAs(t, base, "not-a-uuid", `{"type":"cluster","url":"nope","instance_type":"XYZ"}`)
+	resp, body := postTestAs(t, base, "not-a-uuid", `{"type":"cluster","url":"nope","instance_type":"XYZ","organization_id":"nope"}`)
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", resp.StatusCode)
 	}
@@ -114,36 +117,50 @@ func TestPostTestValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	problems := env.Context
-	for _, field := range []string{"type", "url", "instance_type", "x-dhruva-user-id"} {
+	for _, field := range []string{"type", "url", "instance_type", "organization_id", "x-dhruva-user-id"} {
 		if problems[field] == "" {
 			t.Errorf("want a problem for %s, got %v", field, problems)
 		}
 	}
 
-	resp, _ = postTestAs(t, base, "", `{"type":"instance","url":"http://example.test","instance_type":"AIU"}`)
+	resp, _ = postTestAs(t, base, "", `{"type":"instance","organization_id":"0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f","url":"http://example.test","instance_type":"AIU"}`)
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("missing header: status = %d, want 400", resp.StatusCode)
+	}
+
+	// organization_id left out: only that field is reported.
+	resp, body = postTest(t, base, `{"type":"instance","url":"http://example.test","instance_type":"AIU"}`)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("missing organization_id: status = %d, want 400", resp.StatusCode)
+	}
+	env.Context = nil
+	if err := json.Unmarshal(body, &env); err != nil {
+		t.Fatal(err)
+	}
+	if len(env.Context) != 1 || env.Context["organization_id"] == "" {
+		t.Errorf("want only an organization_id problem, got %v", env.Context)
 	}
 }
 
 func TestPostTestSavesRow(t *testing.T) {
 	base := startServer(t)
-	resp, body := postTest(t, base, `{"type":"instance","url":"http://127.0.0.1:1","instance_type":"AIP"}`)
+	resp, body := postTest(t, base, `{"type":"instance","organization_id":"0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f","url":"http://127.0.0.1:1","instance_type":"AIP"}`)
 	if resp.StatusCode != http.StatusAccepted {
 		t.Fatalf("status = %d, want 202: %s", resp.StatusCode, body)
 	}
 	var out struct {
-		ID           uuid.UUID `json:"id"`
-		URL          string    `json:"url"`
-		InstanceType string    `json:"instance_type"`
-		Status       string    `json:"status"`
-		CreatedAt    time.Time `json:"created_at"`
-		UpdatedAt    time.Time `json:"updated_at"`
+		ID             uuid.UUID `json:"id"`
+		OrganizationID uuid.UUID `json:"organization_id"`
+		URL            string    `json:"url"`
+		InstanceType   string    `json:"instance_type"`
+		Status         string    `json:"status"`
+		CreatedAt      time.Time `json:"created_at"`
+		UpdatedAt      time.Time `json:"updated_at"`
 	}
 	if err := json.Unmarshal(results(t, body), &out); err != nil {
 		t.Fatal(err)
 	}
-	if out.ID.Version() != 7 || out.URL != "http://127.0.0.1:1" || out.InstanceType != "AIP" ||
+	if out.ID.Version() != 7 || out.OrganizationID.String() != testOrg || out.URL != "http://127.0.0.1:1" || out.InstanceType != "AIP" ||
 		out.Status != "QUEUED" || out.CreatedAt.IsZero() || out.UpdatedAt.IsZero() {
 		t.Fatalf("unexpected answer: %s", body)
 	}
@@ -157,7 +174,7 @@ func TestPostTestSavesRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row.AspID.String() != testUser || row.JobID == 0 || row.Url != out.URL || row.InstanceType != "AIP" || row.Status != "QUEUED" {
+	if row.AspID.String() != testUser || row.OrganizationID.String() != testOrg || row.JobID == 0 || row.Url != out.URL || row.InstanceType != "AIP" || row.Status != "QUEUED" {
 		t.Errorf("saved row does not match: %+v", row)
 	}
 }
@@ -202,7 +219,7 @@ func getTestAs(t *testing.T, base, id, user string) (*http.Response, []byte) {
 // startRun posts a run for url as testUser and returns its id.
 func startRun(t *testing.T, base, url string) uuid.UUID {
 	t.Helper()
-	resp, body := postTest(t, base, fmt.Sprintf(`{"type":"instance","url":%q,"instance_type":"AIU"}`, url))
+	resp, body := postTest(t, base, fmt.Sprintf(`{"type":"instance","organization_id":"0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f","url":%q,"instance_type":"AIU"}`, url))
 	if resp.StatusCode != http.StatusAccepted {
 		t.Fatalf("POST status = %d, want 202: %s", resp.StatusCode, body)
 	}
@@ -466,13 +483,13 @@ func postLatest(t *testing.T, base, body string) (*http.Response, []byte) {
 	return resp, buf.Bytes()
 }
 
-func latestBody(instanceType, aspID, url string) string {
-	return fmt.Sprintf(`{"instance_type":%q,"asp_id":%q,"url":%q}`, instanceType, aspID, url)
+func latestBody(instanceType, organizationID, url string) string {
+	return fmt.Sprintf(`{"instance_type":%q,"organization_id":%q,"url":%q}`, instanceType, organizationID, url)
 }
 
 func TestLatestResultValidation(t *testing.T) {
 	base := startServer(t)
-	resp, body := postLatest(t, base, `{"instance_type":"XYZ","asp_id":"nope","url":"nope"}`)
+	resp, body := postLatest(t, base, `{"instance_type":"XYZ","organization_id":"nope","url":"nope"}`)
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", resp.StatusCode)
 	}
@@ -482,7 +499,7 @@ func TestLatestResultValidation(t *testing.T) {
 	if err := json.Unmarshal(body, &env); err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{"instance_type", "asp_id", "url"} {
+	for _, field := range []string{"instance_type", "organization_id", "url"} {
 		if env.Context[field] == "" {
 			t.Errorf("want a problem for %s, got %v", field, env.Context)
 		}
@@ -501,9 +518,9 @@ func TestLatestResultNotFound(t *testing.T) {
 	id := startRun(t, base, url)
 
 	cases := []struct{ name, body string }{
-		{"other url", latestBody("AIU", testUser, url+"-other")},
-		{"other instance type", latestBody("AIP", testUser, url)},
-		{"other asp", latestBody("AIU", uuid.NewString(), url)},
+		{"other url", latestBody("AIU", testOrg, url+"-other")},
+		{"other instance type", latestBody("AIP", testOrg, url)},
+		{"other organization", latestBody("AIU", uuid.NewString(), url)},
 	}
 	for _, tc := range cases {
 		resp, body := postLatest(t, base, tc.body)
@@ -512,7 +529,7 @@ func TestLatestResultNotFound(t *testing.T) {
 		}
 	}
 
-	resp, body := postLatest(t, base, latestBody("AIU", testUser, url))
+	resp, body := postLatest(t, base, latestBody("AIU", testOrg, url))
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("match: status = %d, want 200: %s", resp.StatusCode, body)
 	}
@@ -532,7 +549,7 @@ func TestLatestResultPicksMostRecentlyUpdated(t *testing.T) {
 	second := startRun(t, base, url)
 	waitForRun(t, base, second)
 
-	resp, body := postLatest(t, base, latestBody("AIU", testUser, url))
+	resp, body := postLatest(t, base, latestBody("AIU", testOrg, url))
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d: %s", resp.StatusCode, body)
 	}
@@ -566,7 +583,7 @@ func TestLatestResultUsesUpdatedAtNotCreatedAt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	resp, body := postLatest(t, base, latestBody("AIU", testUser, url))
+	resp, body := postLatest(t, base, latestBody("AIU", testOrg, url))
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d: %s", resp.StatusCode, body)
 	}
@@ -690,10 +707,10 @@ func TestEveryRouteIsInTheSpec(t *testing.T) {
 		contains                       string
 	}{
 		{"healthz", "GET", "/healthz", "", "", 200, `"ok"`},
-		{"start test", "POST", "/test", testUser, `{"type":"instance","url":"http://127.0.0.1:1","instance_type":"AIP"}`, 202, "QUEUED"},
+		{"start test", "POST", "/test", testUser, `{"type":"instance","organization_id":"0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f","url":"http://127.0.0.1:1","instance_type":"AIP"}`, 202, "QUEUED"},
 		{"get test", "GET", "/test/" + missing, testUser, "", 404, "test run not found"},
 		{"my latest", "POST", "/test/results/latest", testUser, `{"instance_type":"AIP","url":"http://127.0.0.1:1/none"}`, 404, "test run not found"},
-		{"admin latest", "POST", "/admin/test/results/latest", "", fmt.Sprintf(`{"instance_type":"AIP","asp_id":%q,"url":"http://127.0.0.1:1/none"}`, missing), 404, "test run not found"},
+		{"admin latest", "POST", "/admin/test/results/latest", "", fmt.Sprintf(`{"instance_type":"AIP","organization_id":%q,"url":"http://127.0.0.1:1/none"}`, missing), 404, "test run not found"},
 		{"not in the spec", "GET", "/nope", "", "", 404, `"not found"`},
 	}
 	for _, tc := range cases {
@@ -708,11 +725,11 @@ func TestEveryRouteIsInTheSpec(t *testing.T) {
 func TestSpecRejectsWrongShape(t *testing.T) {
 	base := startServer(t)
 
-	resp, body := postTest(t, base, `{"type":"instance","url":5,"instance_type":"AIP"}`)
+	resp, body := postTest(t, base, `{"type":"instance","organization_id":"0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f","url":5,"instance_type":"AIP"}`)
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("url as a number: status = %d, want 400: %s", resp.StatusCode, body)
 	}
-	resp, body = postTestAs(t, base, "", `{"type":"instance","url":"http://example.test","instance_type":"AIP"}`)
+	resp, body = postTestAs(t, base, "", `{"type":"instance","organization_id":"0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f","url":"http://example.test","instance_type":"AIP"}`)
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("missing header: status = %d, want 400: %s", resp.StatusCode, body)
 	}
@@ -780,12 +797,12 @@ func TestResponsesMatchTheSpec(t *testing.T) {
 
 	url := "http://127.0.0.1:1/spec-check"
 	call("healthz", "GET", "/healthz", "", "", 200)
-	call("start test (bad body)", "POST", "/test", testUser, `{"type":"x","url":"nope","instance_type":"XYZ"}`, 400)
-	call("start test (wrong shape)", "POST", "/test", testUser, `{"type":"instance","url":5,"instance_type":"AIP"}`, 400)
-	call("start test (no header)", "POST", "/test", "", `{"type":"instance","url":"http://127.0.0.1:1","instance_type":"AIP"}`, 400)
+	call("start test (bad body)", "POST", "/test", testUser, `{"type":"x","organization_id":"nope","url":"nope","instance_type":"XYZ"}`, 400)
+	call("start test (wrong shape)", "POST", "/test", testUser, `{"type":"instance","organization_id":"0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f","url":5,"instance_type":"AIP"}`, 400)
+	call("start test (no header)", "POST", "/test", "", `{"type":"instance","organization_id":"0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f","url":"http://127.0.0.1:1","instance_type":"AIP"}`, 400)
 	call("admin latest (body is an array)", "POST", "/admin/test/results/latest", "", `[]`, 400)
 
-	started := call("start test", "POST", "/test", testUser, fmt.Sprintf(`{"type":"instance","url":%q,"instance_type":"AIU"}`, url), 202)
+	started := call("start test", "POST", "/test", testUser, fmt.Sprintf(`{"type":"instance","organization_id":"0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f","url":%q,"instance_type":"AIU"}`, url), 202)
 	var out struct {
 		Results runResponse `json:"results"`
 	}
@@ -801,7 +818,45 @@ func TestResponsesMatchTheSpec(t *testing.T) {
 	call("my latest", "POST", "/test/results/latest", testUser, fmt.Sprintf(`{"instance_type":"AIU","url":%q}`, url), 200)
 	call("my latest (not found)", "POST", "/test/results/latest", testUser, fmt.Sprintf(`{"instance_type":"AIP","url":%q}`, url), 404)
 	call("my latest (bad body)", "POST", "/test/results/latest", testUser, `{"instance_type":"XYZ","url":"nope"}`, 400)
-	call("admin latest", "POST", "/admin/test/results/latest", "", fmt.Sprintf(`{"instance_type":"AIU","asp_id":%q,"url":%q}`, testUser, url), 200)
-	call("admin latest (not found)", "POST", "/admin/test/results/latest", "", fmt.Sprintf(`{"instance_type":"AIP","asp_id":%q,"url":%q}`, testUser, url), 404)
-	call("admin latest (bad body)", "POST", "/admin/test/results/latest", "", `{"instance_type":"XYZ","asp_id":"nope","url":"nope"}`, 400)
+	call("admin latest", "POST", "/admin/test/results/latest", "", fmt.Sprintf(`{"instance_type":"AIU","organization_id":%q,"url":%q}`, testOrg, url), 200)
+	call("admin latest (not found)", "POST", "/admin/test/results/latest", "", fmt.Sprintf(`{"instance_type":"AIP","organization_id":%q,"url":%q}`, testOrg, url), 404)
+	call("admin latest (bad body)", "POST", "/admin/test/results/latest", "", `{"instance_type":"XYZ","organization_id":"nope","url":"nope"}`, 400)
+}
+
+// The admin lookup is by organization: it returns the latest run of the
+// organization whichever user started it, and ignores an asp_id in the body.
+func TestAdminLatestResultSeesAnyUsersRunInTheOrganization(t *testing.T) {
+	base := startServer(t)
+	url := "http://127.0.0.1:1/admin-by-organization"
+	otherUser := "0192f5a0-0000-7000-8000-000000000002"
+
+	resp, body := postTestAs(t, base, otherUser, fmt.Sprintf(`{"type":"instance","organization_id":%q,"url":%q,"instance_type":"AIU"}`, testOrg, url))
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("POST status = %d: %s", resp.StatusCode, body)
+	}
+	var started struct {
+		Results runResponse `json:"results"`
+	}
+	if err := json.Unmarshal(body, &started); err != nil {
+		t.Fatal(err)
+	}
+
+	// The run belongs to otherUser, but the admin finds it by organization,
+	// and an asp_id in the body changes nothing.
+	for _, extra := range []string{"", fmt.Sprintf(`,"asp_id":%q`, testUser)} {
+		resp, body = postLatest(t, base, fmt.Sprintf(`{"instance_type":"AIU","organization_id":%q,"url":%q%s}`, testOrg, url, extra))
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200: %s", resp.StatusCode, body)
+		}
+		var got runResponse
+		if err := json.Unmarshal(results(t, body), &got); err != nil || got.ID != started.Results.ID {
+			t.Errorf("got %s, want id %s (err %v)", body, started.Results.ID, err)
+		}
+	}
+
+	// The user lookup still matches only the caller's own runs.
+	resp, _ = postMyLatest(t, base, testUser, fmt.Sprintf(`{"instance_type":"AIU","url":%q}`, url))
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("another user's run through the user API: status = %d, want 404", resp.StatusCode)
+	}
 }

@@ -12,22 +12,24 @@ import (
 )
 
 const createInstanceTestRun = `-- name: CreateInstanceTestRun :one
-INSERT INTO testserver.instance_test_runs (asp_id, url, instance_type, job_id, status)
-VALUES ($1, $2, $3, $4, $5)
-RETURNING id, asp_id, url, instance_type, job_id, status, report, created_at, updated_at
+INSERT INTO testserver.instance_test_runs (asp_id, organization_id, url, instance_type, job_id, status)
+VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING id, asp_id, organization_id, url, instance_type, job_id, status, report, created_at, updated_at
 `
 
 type CreateInstanceTestRunParams struct {
-	AspID        uuid.UUID
-	Url          string
-	InstanceType string
-	JobID        int64
-	Status       string
+	AspID          uuid.UUID
+	OrganizationID uuid.UUID
+	Url            string
+	InstanceType   string
+	JobID          int64
+	Status         string
 }
 
 func (q *Queries) CreateInstanceTestRun(ctx context.Context, arg CreateInstanceTestRunParams) (InstanceTestRun, error) {
 	row := q.db.QueryRow(ctx, createInstanceTestRun,
 		arg.AspID,
+		arg.OrganizationID,
 		arg.Url,
 		arg.InstanceType,
 		arg.JobID,
@@ -37,6 +39,7 @@ func (q *Queries) CreateInstanceTestRun(ctx context.Context, arg CreateInstanceT
 	err := row.Scan(
 		&i.ID,
 		&i.AspID,
+		&i.OrganizationID,
 		&i.Url,
 		&i.InstanceType,
 		&i.JobID,
@@ -49,7 +52,7 @@ func (q *Queries) CreateInstanceTestRun(ctx context.Context, arg CreateInstanceT
 }
 
 const getInstanceTestRun = `-- name: GetInstanceTestRun :one
-SELECT id, asp_id, url, instance_type, job_id, status, report, created_at, updated_at
+SELECT id, asp_id, organization_id, url, instance_type, job_id, status, report, created_at, updated_at
 FROM testserver.instance_test_runs
 WHERE id = $1
 `
@@ -60,6 +63,7 @@ func (q *Queries) GetInstanceTestRun(ctx context.Context, id uuid.UUID) (Instanc
 	err := row.Scan(
 		&i.ID,
 		&i.AspID,
+		&i.OrganizationID,
 		&i.Url,
 		&i.InstanceType,
 		&i.JobID,
@@ -72,7 +76,7 @@ func (q *Queries) GetInstanceTestRun(ctx context.Context, id uuid.UUID) (Instanc
 }
 
 const getLatestInstanceTestRun = `-- name: GetLatestInstanceTestRun :one
-SELECT id, asp_id, url, instance_type, job_id, status, report, created_at, updated_at
+SELECT id, asp_id, organization_id, url, instance_type, job_id, status, report, created_at, updated_at
 FROM testserver.instance_test_runs
 WHERE asp_id = $1 AND instance_type = $2 AND url = $3
 ORDER BY updated_at DESC
@@ -92,6 +96,41 @@ func (q *Queries) GetLatestInstanceTestRun(ctx context.Context, arg GetLatestIns
 	err := row.Scan(
 		&i.ID,
 		&i.AspID,
+		&i.OrganizationID,
+		&i.Url,
+		&i.InstanceType,
+		&i.JobID,
+		&i.Status,
+		&i.Report,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getLatestInstanceTestRunByOrganization = `-- name: GetLatestInstanceTestRunByOrganization :one
+SELECT id, asp_id, organization_id, url, instance_type, job_id, status, report, created_at, updated_at
+FROM testserver.instance_test_runs
+WHERE organization_id = $1 AND instance_type = $2 AND url = $3
+ORDER BY updated_at DESC
+LIMIT 1
+`
+
+type GetLatestInstanceTestRunByOrganizationParams struct {
+	OrganizationID uuid.UUID
+	InstanceType   string
+	Url            string
+}
+
+// The most recently updated run of one organization for an instance type and
+// URL, whichever user started it.
+func (q *Queries) GetLatestInstanceTestRunByOrganization(ctx context.Context, arg GetLatestInstanceTestRunByOrganizationParams) (InstanceTestRun, error) {
+	row := q.db.QueryRow(ctx, getLatestInstanceTestRunByOrganization, arg.OrganizationID, arg.InstanceType, arg.Url)
+	var i InstanceTestRun
+	err := row.Scan(
+		&i.ID,
+		&i.AspID,
+		&i.OrganizationID,
 		&i.Url,
 		&i.InstanceType,
 		&i.JobID,
@@ -112,7 +151,7 @@ SET status = $1,
         ELSE updated_at
     END
 WHERE id = $3
-RETURNING id, asp_id, url, instance_type, job_id, status, report, created_at, updated_at
+RETURNING id, asp_id, organization_id, url, instance_type, job_id, status, report, created_at, updated_at
 `
 
 type UpdateInstanceTestRunParams struct {
@@ -128,6 +167,7 @@ func (q *Queries) UpdateInstanceTestRun(ctx context.Context, arg UpdateInstanceT
 	err := row.Scan(
 		&i.ID,
 		&i.AspID,
+		&i.OrganizationID,
 		&i.Url,
 		&i.InstanceType,
 		&i.JobID,

@@ -30,10 +30,11 @@ func handleHealthz() http.HandlerFunc {
 
 // testRequest is the body of POST /test, plus the caller from the header.
 type testRequest struct {
-	Type         string `json:"type"`
-	URL          string `json:"url"`
-	InstanceType string `json:"instance_type"`
-	AspID        string `json:"-"` // from the x-dhruva-user-id header
+	Type           string `json:"type"`
+	URL            string `json:"url"`
+	InstanceType   string `json:"instance_type"`
+	OrganizationID string `json:"organization_id"`
+	AspID          string `json:"-"` // from the x-dhruva-user-id header
 }
 
 // Valid returns every problem at once, keyed by field name.
@@ -49,6 +50,9 @@ func (t testRequest) Valid() map[string]string {
 	if t.InstanceType != "AIU" && t.InstanceType != "AIP" {
 		problems["instance_type"] = `must be "AIU" or "AIP"`
 	}
+	if _, err := uuid.Parse(t.OrganizationID); err != nil {
+		problems["organization_id"] = "must be a valid UUID"
+	}
 	if _, err := uuid.Parse(t.AspID); err != nil {
 		problems[userIDHeader] = "header must be a valid UUID"
 	}
@@ -59,25 +63,27 @@ const userIDHeader = "x-dhruva-user-id"
 
 // testResponse is what POST /test returns.
 type testResponse struct {
-	ID           uuid.UUID `json:"id"`
-	URL          string    `json:"url"`
-	InstanceType string    `json:"instance_type"`
-	Status       string    `json:"status"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	ID             uuid.UUID `json:"id"`
+	OrganizationID uuid.UUID `json:"organization_id"`
+	URL            string    `json:"url"`
+	InstanceType   string    `json:"instance_type"`
+	Status         string    `json:"status"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 	// Report is the live test results. Empty until the job starts running.
 	Report json.RawMessage `json:"report,omitempty"`
 }
 
 func newTestResponse(row sqlc.InstanceTestRun) testResponse {
 	return testResponse{
-		ID:           row.ID,
-		URL:          row.Url,
-		InstanceType: row.InstanceType,
-		Status:       row.Status,
-		CreatedAt:    row.CreatedAt.UTC(),
-		UpdatedAt:    row.UpdatedAt.UTC(),
-		Report:       row.Report,
+		ID:             row.ID,
+		OrganizationID: row.OrganizationID,
+		URL:            row.Url,
+		InstanceType:   row.InstanceType,
+		Status:         row.Status,
+		CreatedAt:      row.CreatedAt.UTC(),
+		UpdatedAt:      row.UpdatedAt.UTC(),
+		Report:         row.Report,
 	}
 }
 
@@ -87,7 +93,7 @@ func handleTest(logger *slog.Logger, pool *pgxpool.Pool, riverClient *river.Clie
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req testRequest
 		if err := readJSON(r, &req); err != nil {
-			response.WriteProblem(w, response.BadRequest, "body must be valid JSON with type, url and instance_type")
+			response.WriteProblem(w, response.BadRequest, "body must be valid JSON with type, url, instance_type and organization_id")
 			return
 		}
 		req.AspID = r.Header.Get(userIDHeader)
@@ -96,21 +102,22 @@ func handleTest(logger *slog.Logger, pool *pgxpool.Pool, riverClient *river.Clie
 			return
 		}
 		aspID, _ := uuid.Parse(req.AspID) // already checked by Valid
+		organizationID, _ := uuid.Parse(req.OrganizationID)
 
-		row, err := createTest(r.Context(), pool, riverClient, aspID, req)
+		row, err := createTest(r.Context(), pool, riverClient, aspID, organizationID, req)
 		if err != nil {
-			logger.Error("create test failed", "err", err, "url", req.URL, "asp_id", aspID)
+			logger.Error("create test failed", "err", err, "url", req.URL, "asp_id", aspID, "organization_id", organizationID)
 			response.WriteInternalError(w, nil)
 			return
 		}
-		logger.Info("tests enqueued", "id", row.ID, "job_id", row.JobID, "url", req.URL, "asp_id", aspID)
+		logger.Info("tests enqueued", "id", row.ID, "job_id", row.JobID, "url", req.URL, "asp_id", aspID, "organization_id", organizationID)
 		response.WriteSuccess(w, http.StatusAccepted, response.TitleSuccess, newTestResponse(row))
 	}
 }
 
 // createTest queues the River job and saves the instance_test_runs row in one
 // transaction, so a job never exists without its row.
-func createTest(ctx context.Context, pool *pgxpool.Pool, riverClient *river.Client[pgx.Tx], aspID uuid.UUID, req testRequest) (sqlc.InstanceTestRun, error) {
+func createTest(ctx context.Context, pool *pgxpool.Pool, riverClient *river.Client[pgx.Tx], aspID, organizationID uuid.UUID, req testRequest) (sqlc.InstanceTestRun, error) {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return sqlc.InstanceTestRun{}, fmt.Errorf("begin transaction: %w", err)
@@ -122,11 +129,12 @@ func createTest(ctx context.Context, pool *pgxpool.Pool, riverClient *river.Clie
 		return sqlc.InstanceTestRun{}, fmt.Errorf("queue job: %w", err)
 	}
 	row, err := sqlc.New(tx).CreateInstanceTestRun(ctx, sqlc.CreateInstanceTestRunParams{
-		AspID:        aspID,
-		Url:          req.URL,
-		InstanceType: req.InstanceType,
-		JobID:        res.Job.ID,
-		Status:       livestatus.StatusQueued,
+		AspID:          aspID,
+		OrganizationID: organizationID,
+		Url:            req.URL,
+		InstanceType:   req.InstanceType,
+		JobID:          res.Job.ID,
+		Status:         livestatus.StatusQueued,
 	})
 	if err != nil {
 		return sqlc.InstanceTestRun{}, fmt.Errorf("save instance test: %w", err)
@@ -197,46 +205,58 @@ func refreshTestRun(ctx context.Context, q *sqlc.Queries, riverClient *river.Cli
 	return updated, nil
 }
 
-// latestRequest is the body of POST /admin/test/results/latest.
-type latestRequest struct {
-	InstanceType string `json:"instance_type"`
-	AspID        string `json:"asp_id"`
-	URL          string `json:"url"`
+// checkTypeAndURL adds a problem for a wrong instance_type or url. The latest
+// result requests all check these two fields.
+func checkTypeAndURL(problems map[string]string, instanceType, rawURL string) {
+	if instanceType != "AIU" && instanceType != "AIP" {
+		problems["instance_type"] = `must be "AIU" or "AIP"`
+	}
+	u, err := url.Parse(rawURL)
+	if rawURL == "" || err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		problems["url"] = "must be a full http or https URL"
+	}
+}
+
+// adminLatestRequest is the body of POST /admin/test/results/latest.
+type adminLatestRequest struct {
+	InstanceType   string `json:"instance_type"`
+	OrganizationID string `json:"organization_id"`
+	URL            string `json:"url"`
 }
 
 // Valid returns every problem at once, keyed by field name.
-func (l latestRequest) Valid() map[string]string {
+func (l adminLatestRequest) Valid() map[string]string {
 	problems := map[string]string{}
-	if l.InstanceType != "AIU" && l.InstanceType != "AIP" {
-		problems["instance_type"] = `must be "AIU" or "AIP"`
-	}
-	if _, err := uuid.Parse(l.AspID); err != nil {
-		problems["asp_id"] = "must be a valid UUID"
-	}
-	u, err := url.Parse(l.URL)
-	if l.URL == "" || err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		problems["url"] = "must be a full http or https URL"
+	checkTypeAndURL(problems, l.InstanceType, l.URL)
+	if _, err := uuid.Parse(l.OrganizationID); err != nil {
+		problems["organization_id"] = "must be a valid UUID"
 	}
 	return problems
 }
 
-// handleLatestTestResult returns the most recently updated run for one ASP,
-// instance type and URL. It only reads; it never starts a run.
+// handleLatestTestResult returns the most recently updated run of one
+// organization for an instance type and URL, whichever user started it. It only
+// reads; it never starts a run.
 func handleLatestTestResult(logger *slog.Logger, pool *pgxpool.Pool, riverClient *river.Client[pgx.Tx]) http.HandlerFunc {
 	q := sqlc.New(pool)
 	return func(w http.ResponseWriter, r *http.Request) {
-		ctx := r.Context()
-		var req latestRequest
+		var req adminLatestRequest
 		if err := readJSON(r, &req); err != nil {
-			response.WriteProblem(w, response.BadRequest, "body must be valid JSON with instance_type, asp_id and url")
+			response.WriteProblem(w, response.BadRequest, "body must be valid JSON with instance_type, organization_id and url")
 			return
 		}
 		if problems := req.Valid(); len(problems) > 0 {
 			response.WriteProblemContext(w, response.BadRequest, "the request is not valid", problems)
 			return
 		}
-		aspID, _ := uuid.Parse(req.AspID) // already checked by Valid
-		writeLatest(ctx, w, logger, q, riverClient, aspID, req.InstanceType, req.URL)
+		organizationID, _ := uuid.Parse(req.OrganizationID) // already checked by Valid
+
+		row, err := q.GetLatestInstanceTestRunByOrganization(r.Context(), sqlc.GetLatestInstanceTestRunByOrganizationParams{
+			OrganizationID: organizationID,
+			InstanceType:   req.InstanceType,
+			Url:            req.URL,
+		})
+		writeLatest(r.Context(), w, logger, q, riverClient, row, err)
 	}
 }
 
@@ -250,9 +270,9 @@ type myLatestRequest struct {
 
 // Valid returns every problem at once, keyed by field name.
 func (m myLatestRequest) Valid() map[string]string {
-	problems := latestRequest{InstanceType: m.InstanceType, AspID: m.AspID, URL: m.URL}.Valid()
-	if _, ok := problems["asp_id"]; ok {
-		delete(problems, "asp_id")
+	problems := map[string]string{}
+	checkTypeAndURL(problems, m.InstanceType, m.URL)
+	if _, err := uuid.Parse(m.AspID); err != nil {
 		problems[userIDHeader] = "header must be a valid UUID"
 	}
 	return problems
@@ -274,24 +294,26 @@ func handleMyLatestTestResult(logger *slog.Logger, pool *pgxpool.Pool, riverClie
 			return
 		}
 		aspID, _ := uuid.Parse(req.AspID) // already checked by Valid
-		writeLatest(r.Context(), w, logger, q, riverClient, aspID, req.InstanceType, req.URL)
+
+		row, err := q.GetLatestInstanceTestRun(r.Context(), sqlc.GetLatestInstanceTestRunParams{
+			AspID:        aspID,
+			InstanceType: req.InstanceType,
+			Url:          req.URL,
+		})
+		writeLatest(r.Context(), w, logger, q, riverClient, row, err)
 	}
 }
 
-// writeLatest finds the latest run for the ASP, instance type and URL,
-// refreshes it from River and writes it. No match is a 404.
-func writeLatest(ctx context.Context, w http.ResponseWriter, logger *slog.Logger, q *sqlc.Queries, riverClient *river.Client[pgx.Tx], aspID uuid.UUID, instanceType, url string) {
-	row, err := q.GetLatestInstanceTestRun(ctx, sqlc.GetLatestInstanceTestRunParams{
-		AspID:        aspID,
-		InstanceType: instanceType,
-		Url:          url,
-	})
+// writeLatest answers a latest-run lookup. err is the result of the query: no
+// row is a 404, any other error a 500. A found run is refreshed from River and
+// written.
+func writeLatest(ctx context.Context, w http.ResponseWriter, logger *slog.Logger, q *sqlc.Queries, riverClient *river.Client[pgx.Tx], row sqlc.InstanceTestRun, err error) {
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeNotFound(w)
 		return
 	}
 	if err != nil {
-		logger.Error("get latest test run failed", "err", err, "asp_id", aspID, "url", url)
+		logger.Error("get latest test run failed", "err", err)
 		response.WriteInternalError(w, nil)
 		return
 	}

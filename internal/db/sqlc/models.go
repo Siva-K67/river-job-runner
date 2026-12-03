@@ -11,13 +11,14 @@ import (
 )
 
 type InstanceTestRun struct {
-	ID           uuid.UUID
-	AspID        uuid.UUID
-	Url          string
-	InstanceType string
-	JobID        int64
-	Status       string
-	Report       []byte
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	ID             uuid.UUID
+	AspID          uuid.UUID
+	OrganizationID uuid.UUID
+	Url            string
+	InstanceType   string
+	JobID          int64
+	Status         string
+	Report         []byte
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
