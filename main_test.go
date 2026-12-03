@@ -448,3 +448,95 @@ func results(t *testing.T, body []byte) []byte {
 	}
 	return env.Results
 }
+
+// postLatest sends POST /admin/test/results/latest.
+func postLatest(t *testing.T, base, body string) (*http.Response, []byte) {
+	t.Helper()
+	resp, err := http.Post(base+"/admin/test/results/latest", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var buf bytes.Buffer
+	buf.ReadFrom(resp.Body)
+	return resp, buf.Bytes()
+}
+
+func latestBody(instanceType, aspID, url string) string {
+	return fmt.Sprintf(`{"instance_type":%q,"asp_id":%q,"url":%q}`, instanceType, aspID, url)
+}
+
+func TestLatestResultValidation(t *testing.T) {
+	base := startServer(t)
+	resp, body := postLatest(t, base, `{"instance_type":"XYZ","asp_id":"nope","url":"nope"}`)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", resp.StatusCode)
+	}
+	var env struct {
+		Context map[string]string `json:"context"`
+	}
+	if err := json.Unmarshal(body, &env); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"instance_type", "asp_id", "url"} {
+		if env.Context[field] == "" {
+			t.Errorf("want a problem for %s, got %v", field, env.Context)
+		}
+	}
+
+	resp, _ = postLatest(t, base, `not json`)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("bad json: status = %d, want 400", resp.StatusCode)
+	}
+}
+
+func TestLatestResultNotFound(t *testing.T) {
+	base := startServer(t)
+	// A URL no other test uses, so only this AIU run for testUser matches.
+	url := "http://127.0.0.1:1/latest-not-found"
+	id := startRun(t, base, url)
+
+	cases := []struct{ name, body string }{
+		{"other url", latestBody("AIU", testUser, url+"-other")},
+		{"other instance type", latestBody("AIP", testUser, url)},
+		{"other asp", latestBody("AIU", uuid.NewString(), url)},
+	}
+	for _, tc := range cases {
+		resp, body := postLatest(t, base, tc.body)
+		if resp.StatusCode != http.StatusNotFound {
+			t.Errorf("%s: status = %d, want 404: %s", tc.name, resp.StatusCode, body)
+		}
+	}
+
+	resp, body := postLatest(t, base, latestBody("AIU", testUser, url))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("match: status = %d, want 200: %s", resp.StatusCode, body)
+	}
+	var got runResponse
+	if err := json.Unmarshal(results(t, body), &got); err != nil || got.ID != id {
+		t.Errorf("got %s, want id %s (err %v)", body, id, err)
+	}
+}
+
+// With two runs for the same ASP, type and URL, the most recently updated one
+// is returned.
+func TestLatestResultPicksMostRecentlyUpdated(t *testing.T) {
+	base := startServer(t)
+	url := "http://127.0.0.1:1/latest-two-runs"
+	first := startRun(t, base, url)
+	waitForRun(t, base, first)
+	second := startRun(t, base, url)
+	waitForRun(t, base, second)
+
+	resp, body := postLatest(t, base, latestBody("AIU", testUser, url))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d: %s", resp.StatusCode, body)
+	}
+	var got runResponse
+	if err := json.Unmarshal(results(t, body), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != second || got.Status != "ERROR" || len(got.Report.Tests) != 5 {
+		t.Errorf("got id %s status %s tests %d, want id %s ERROR 5", got.ID, got.Status, len(got.Report.Tests), second)
+	}
+}

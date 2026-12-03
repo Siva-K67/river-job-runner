@@ -31,3 +31,11 @@ SET status = @status,
         ELSE updated_at
     END
 WHERE job_id = @job_id;
+
+-- name: GetLatestInstanceTestRun :one
+-- The most recently updated run for one ASP, instance type and URL.
+SELECT id, asp_id, url, instance_type, job_id, status, report, created_at, updated_at
+FROM testserver.instance_test_runs
+WHERE asp_id = $1 AND instance_type = $2 AND url = $3
+ORDER BY updated_at DESC
+LIMIT 1;

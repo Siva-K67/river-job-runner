@@ -165,26 +165,95 @@ func handleTestStatus(logger *slog.Logger, pool *pgxpool.Pool, riverClient *rive
 			response.WriteInternalError(w, nil)
 			return
 		}
-		//check if job is aborted or not and update aborted likewise.
-		job, err := riverClient.JobGet(ctx, row.JobID)
+		row, err = refreshTestRun(ctx, q, riverClient, row)
 		if err != nil {
-			logger.Error("get river job failed", "err", err, "id", id, "job_id", row.JobID)
+			logger.Error("refresh test run failed", "err", err, "id", id, "job_id", row.JobID)
 			response.WriteInternalError(w, nil)
 			return
 		}
-		report, tests, err := readReport(job.Metadata)
-		if err != nil {
-			logger.Error("read report failed", "err", err, "id", id, "job_id", row.JobID)
-			response.WriteInternalError(w, nil)
+		response.WriteSuccess(w, http.StatusOK, response.TitleSuccess, newTestResponse(row))
+	}
+}
+
+// refreshTestRun reads the latest job state and results from River (this also
+// picks up an aborted job), saves them on the row and returns the updated row.
+func refreshTestRun(ctx context.Context, q *sqlc.Queries, riverClient *river.Client[pgx.Tx], row sqlc.InstanceTestRun) (sqlc.InstanceTestRun, error) {
+	job, err := riverClient.JobGet(ctx, row.JobID)
+	if err != nil {
+		return row, fmt.Errorf("get river job: %w", err)
+	}
+	report, tests, err := readReport(job.Metadata)
+	if err != nil {
+		return row, fmt.Errorf("read report: %w", err)
+	}
+	updated, err := q.UpdateInstanceTestRun(ctx, sqlc.UpdateInstanceTestRunParams{
+		ID:     row.ID,
+		Status: livestatus.RunStatus(job.State, tests),
+		Report: report,
+	})
+	if err != nil {
+		return row, fmt.Errorf("update test run: %w", err)
+	}
+	return updated, nil
+}
+
+// latestRequest is the body of POST /admin/test/results/latest.
+type latestRequest struct {
+	InstanceType string `json:"instance_type"`
+	AspID        string `json:"asp_id"`
+	URL          string `json:"url"`
+}
+
+// Valid returns every problem at once, keyed by field name.
+func (l latestRequest) Valid() map[string]string {
+	problems := map[string]string{}
+	if l.InstanceType != "AIU" && l.InstanceType != "AIP" {
+		problems["instance_type"] = `must be "AIU" or "AIP"`
+	}
+	if _, err := uuid.Parse(l.AspID); err != nil {
+		problems["asp_id"] = "must be a valid UUID"
+	}
+	u, err := url.Parse(l.URL)
+	if l.URL == "" || err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		problems["url"] = "must be a full http or https URL"
+	}
+	return problems
+}
+
+// handleLatestTestResult returns the most recently updated run for one ASP,
+// instance type and URL. It only reads; it never starts a run.
+func handleLatestTestResult(logger *slog.Logger, pool *pgxpool.Pool, riverClient *river.Client[pgx.Tx]) http.HandlerFunc {
+	q := sqlc.New(pool)
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		var req latestRequest
+		if err := readJSON(r, &req); err != nil {
+			response.WriteProblem(w, response.BadRequest, "body must be valid JSON with instance_type, asp_id and url")
 			return
 		}
-		row, err = q.UpdateInstanceTestRun(ctx, sqlc.UpdateInstanceTestRunParams{
-			ID:     id,
-			Status: livestatus.RunStatus(job.State, tests),
-			Report: report,
+		if problems := req.Valid(); len(problems) > 0 {
+			response.WriteProblemContext(w, response.BadRequest, "the request is not valid", problems)
+			return
+		}
+		aspID, _ := uuid.Parse(req.AspID) // already checked by Valid
+
+		row, err := q.GetLatestInstanceTestRun(ctx, sqlc.GetLatestInstanceTestRunParams{
+			AspID:        aspID,
+			InstanceType: req.InstanceType,
+			Url:          req.URL,
 		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeNotFound(w)
+			return
+		}
 		if err != nil {
-			logger.Error("update test run failed", "err", err, "id", id)
+			logger.Error("get latest test run failed", "err", err, "asp_id", aspID, "url", req.URL)
+			response.WriteInternalError(w, nil)
+			return
+		}
+		row, err = refreshTestRun(ctx, q, riverClient, row)
+		if err != nil {
+			logger.Error("refresh test run failed", "err", err, "id", row.ID, "job_id", row.JobID)
 			response.WriteInternalError(w, nil)
 			return
 		}

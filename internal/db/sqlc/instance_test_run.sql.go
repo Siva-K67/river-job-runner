@@ -71,6 +71,38 @@ func (q *Queries) GetInstanceTestRun(ctx context.Context, id uuid.UUID) (Instanc
 	return i, err
 }
 
+const getLatestInstanceTestRun = `-- name: GetLatestInstanceTestRun :one
+SELECT id, asp_id, url, instance_type, job_id, status, report, created_at, updated_at
+FROM testserver.instance_test_runs
+WHERE asp_id = $1 AND instance_type = $2 AND url = $3
+ORDER BY updated_at DESC
+LIMIT 1
+`
+
+type GetLatestInstanceTestRunParams struct {
+	AspID        uuid.UUID
+	InstanceType string
+	Url          string
+}
+
+// The most recently updated run for one ASP, instance type and URL.
+func (q *Queries) GetLatestInstanceTestRun(ctx context.Context, arg GetLatestInstanceTestRunParams) (InstanceTestRun, error) {
+	row := q.db.QueryRow(ctx, getLatestInstanceTestRun, arg.AspID, arg.InstanceType, arg.Url)
+	var i InstanceTestRun
+	err := row.Scan(
+		&i.ID,
+		&i.AspID,
+		&i.Url,
+		&i.InstanceType,
+		&i.JobID,
+		&i.Status,
+		&i.Report,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const updateInstanceTestRun = `-- name: UpdateInstanceTestRun :one
 UPDATE testserver.instance_test_runs
 SET status = $1,
