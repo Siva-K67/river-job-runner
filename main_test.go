@@ -574,3 +574,83 @@ func TestLatestResultUsesUpdatedAtNotCreatedAt(t *testing.T) {
 		t.Errorf("got run %s, want the older run %s (it has the newest updated_at; newer run is %s)", got.ID, older, newer)
 	}
 }
+
+// postMyLatest sends POST /test/results/latest with the given x-dhruva-user-id header.
+func postMyLatest(t *testing.T, base, user, body string) (*http.Response, []byte) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, base+"/test/results/latest", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if user != "" {
+		req.Header.Set("x-dhruva-user-id", user)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var buf bytes.Buffer
+	buf.ReadFrom(resp.Body)
+	return resp, buf.Bytes()
+}
+
+func TestMyLatestResultValidation(t *testing.T) {
+	base := startServer(t)
+	resp, body := postMyLatest(t, base, "nope", `{"instance_type":"XYZ","url":"nope"}`)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", resp.StatusCode)
+	}
+	var env struct {
+		Context map[string]string `json:"context"`
+	}
+	if err := json.Unmarshal(body, &env); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"instance_type", "url", "x-dhruva-user-id"} {
+		if env.Context[field] == "" {
+			t.Errorf("want a problem for %s, got %v", field, env.Context)
+		}
+	}
+
+	resp, _ = postMyLatest(t, base, "", `{"instance_type":"AIU","url":"http://example.test"}`)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("missing header: status = %d, want 400", resp.StatusCode)
+	}
+	resp, _ = postMyLatest(t, base, testUser, `not json`)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("bad json: status = %d, want 400", resp.StatusCode)
+	}
+}
+
+// A user only sees their own runs: another user, type or URL gets a 404.
+func TestMyLatestResultOnlyOwnRuns(t *testing.T) {
+	base := startServer(t)
+	url := "http://127.0.0.1:1/my-latest"
+	id := startRun(t, base, url) // an AIU run for testUser
+	other := "0192f5a0-0000-7000-8000-000000000001"
+
+	cases := []struct {
+		name, user, body string
+		want             int
+	}{
+		{"another user", other, fmt.Sprintf(`{"instance_type":"AIU","url":%q}`, url), http.StatusNotFound},
+		{"other type", testUser, fmt.Sprintf(`{"instance_type":"AIP","url":%q}`, url), http.StatusNotFound},
+		{"other url", testUser, fmt.Sprintf(`{"instance_type":"AIU","url":%q}`, url+"-other"), http.StatusNotFound},
+		{"the owner", testUser, fmt.Sprintf(`{"instance_type":"AIU","url":%q}`, url), http.StatusOK},
+	}
+	for _, tc := range cases {
+		resp, body := postMyLatest(t, base, tc.user, tc.body)
+		if resp.StatusCode != tc.want {
+			t.Errorf("%s: status = %d, want %d: %s", tc.name, resp.StatusCode, tc.want, body)
+			continue
+		}
+		if tc.want == http.StatusOK {
+			var got runResponse
+			if err := json.Unmarshal(results(t, body), &got); err != nil || got.ID != id {
+				t.Errorf("%s: got %s, want id %s (err %v)", tc.name, body, id, err)
+			}
+		}
+	}
+}

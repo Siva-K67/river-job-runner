@@ -236,29 +236,72 @@ func handleLatestTestResult(logger *slog.Logger, pool *pgxpool.Pool, riverClient
 			return
 		}
 		aspID, _ := uuid.Parse(req.AspID) // already checked by Valid
-
-		row, err := q.GetLatestInstanceTestRun(ctx, sqlc.GetLatestInstanceTestRunParams{
-			AspID:        aspID,
-			InstanceType: req.InstanceType,
-			Url:          req.URL,
-		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			writeNotFound(w)
-			return
-		}
-		if err != nil {
-			logger.Error("get latest test run failed", "err", err, "asp_id", aspID, "url", req.URL)
-			response.WriteInternalError(w, nil)
-			return
-		}
-		row, err = refreshTestRun(ctx, q, riverClient, row)
-		if err != nil {
-			logger.Error("refresh test run failed", "err", err, "id", row.ID, "job_id", row.JobID)
-			response.WriteInternalError(w, nil)
-			return
-		}
-		response.WriteSuccess(w, http.StatusOK, response.TitleSuccess, newTestResponse(row))
+		writeLatest(ctx, w, logger, q, riverClient, aspID, req.InstanceType, req.URL)
 	}
+}
+
+// myLatestRequest is the body of POST /test/results/latest, plus the caller
+// from the header.
+type myLatestRequest struct {
+	InstanceType string `json:"instance_type"`
+	URL          string `json:"url"`
+	AspID        string `json:"-"` // from the x-dhruva-user-id header
+}
+
+// Valid returns every problem at once, keyed by field name.
+func (m myLatestRequest) Valid() map[string]string {
+	problems := latestRequest{InstanceType: m.InstanceType, AspID: m.AspID, URL: m.URL}.Valid()
+	if _, ok := problems["asp_id"]; ok {
+		delete(problems, "asp_id")
+		problems[userIDHeader] = "header must be a valid UUID"
+	}
+	return problems
+}
+
+// handleMyLatestTestResult returns the caller's most recently updated run for
+// one instance type and URL. Runs of other users are never matched.
+func handleMyLatestTestResult(logger *slog.Logger, pool *pgxpool.Pool, riverClient *river.Client[pgx.Tx]) http.HandlerFunc {
+	q := sqlc.New(pool)
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req myLatestRequest
+		if err := readJSON(r, &req); err != nil {
+			response.WriteProblem(w, response.BadRequest, "body must be valid JSON with instance_type and url")
+			return
+		}
+		req.AspID = r.Header.Get(userIDHeader)
+		if problems := req.Valid(); len(problems) > 0 {
+			response.WriteProblemContext(w, response.BadRequest, "the request is not valid", problems)
+			return
+		}
+		aspID, _ := uuid.Parse(req.AspID) // already checked by Valid
+		writeLatest(r.Context(), w, logger, q, riverClient, aspID, req.InstanceType, req.URL)
+	}
+}
+
+// writeLatest finds the latest run for the ASP, instance type and URL,
+// refreshes it from River and writes it. No match is a 404.
+func writeLatest(ctx context.Context, w http.ResponseWriter, logger *slog.Logger, q *sqlc.Queries, riverClient *river.Client[pgx.Tx], aspID uuid.UUID, instanceType, url string) {
+	row, err := q.GetLatestInstanceTestRun(ctx, sqlc.GetLatestInstanceTestRunParams{
+		AspID:        aspID,
+		InstanceType: instanceType,
+		Url:          url,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeNotFound(w)
+		return
+	}
+	if err != nil {
+		logger.Error("get latest test run failed", "err", err, "asp_id", aspID, "url", url)
+		response.WriteInternalError(w, nil)
+		return
+	}
+	row, err = refreshTestRun(ctx, q, riverClient, row)
+	if err != nil {
+		logger.Error("refresh test run failed", "err", err, "id", row.ID, "job_id", row.JobID)
+		response.WriteInternalError(w, nil)
+		return
+	}
+	response.WriteSuccess(w, http.StatusOK, response.TitleSuccess, newTestResponse(row))
 }
 
 func writeNotFound(w http.ResponseWriter) {

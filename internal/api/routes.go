@@ -14,5 +14,6 @@ func addRoutes(mux *http.ServeMux, logger *slog.Logger, pool *pgxpool.Pool, rive
 	mux.HandleFunc("GET /healthz", handleHealthz())
 	mux.HandleFunc("POST /test", handleTest(logger, pool, riverClient))
 	mux.HandleFunc("GET /test/{id}", handleTestStatus(logger, pool, riverClient))
+	mux.HandleFunc("POST /test/results/latest", handleMyLatestTestResult(logger, pool, riverClient))
 	mux.HandleFunc("POST /admin/test/results/latest", handleLatestTestResult(logger, pool, riverClient))
 }
