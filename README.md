@@ -74,9 +74,42 @@ All settings are environment variables. All are optional. See [.env.example](.en
 |---|---|---|
 | `HTTP_ADDR` | `:8080` | Address the server listens on |
 | `DATABASE_URL` | `postgres://postgres:river@localhost:5434/river` | Postgres connection string |
+| `OPENAPI_PATH` | `openapi.yaml` | The OpenAPI spec that every request is checked against |
 | `RIVER_MAX_WORKERS` | `5` | How many jobs run at the same time |
 | `RIVER_JOB_TIMEOUT` | `5m` | A job running longer than this is cancelled. Keep it larger than the number of tests times `TEST_TIMEOUT` |
 | `TEST_TIMEOUT` | `30s` | One test running longer than this is aborted, and the next test still runs |
+
+## Run with Docker
+
+Docker must be running. On Windows, run these commands in PowerShell (in Git Bash, `docker compose up --build` can stop with an "additional privileges requested" error). One command starts Postgres, applies the migrations and starts the server:
+
+```
+docker compose up --build
+```
+
+The server is then on http://localhost:7000 and Postgres on localhost:5434 (user `postgres`, password `river`, database `river`). The first build downloads images and Go packages, so it takes a few minutes. Stop everything with Ctrl+C, or from another window:
+
+```
+docker compose down
+```
+
+The database data is kept in a Docker volume. To delete it as well, add `-v` to `docker compose down`.
+
+If port 5434 or 7000 is already used, pick other ports. In PowerShell:
+
+```
+$env:DB_PORT = "5435"; $env:APP_PORT = "7001"; docker compose up --build
+```
+
+To run only the server image, against a Postgres you started yourself (the migrations must already be applied), build it and pass `DATABASE_URL`. Inside a container `localhost` is the container itself, so on Docker Desktop use `host.docker.internal` for the Postgres on your computer:
+
+```
+docker build -t river-job-runner .
+```
+
+```
+docker run -p 7000:8080 -e DATABASE_URL=postgres://postgres:river@host.docker.internal:5434/river river-job-runner
+```
 
 ## Use it
 
@@ -88,13 +121,13 @@ Check the server is up:
 Invoke-RestMethod http://localhost:7000/healthz
 ```
 
-Start a test run. The caller is identified by the `x-dhruva-user-id` header. The server saves a row in `testserver.instance_test_runs`, queues the job, and answers right away with the row inside `results` (`id`, `url`, `instance_type`, `status`, `created_at`, `updated_at`):
+Start a test run. The caller is identified by the `x-dhruva-user-id` header. The server saves a row in `testserver.instance_test_runs`, queues the job, and answers right away with the row inside `results` (`id`, `organization_id`, `url`, `instance_type`, `status`, `created_at`, `updated_at`):
 
 ```
-Invoke-RestMethod -Method Post -Uri http://localhost:7000/test -ContentType "application/json" -Headers @{"x-dhruva-user-id"="0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d"} -Body '{"type":"instance","url":"http://localhost:7000/nothing-here","instance_type":"AIU"}'
+Invoke-RestMethod -Method Post -Uri http://localhost:7000/test -ContentType "application/json" -Headers @{"x-dhruva-user-id"="0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d"} -Body '{"type":"instance","organization_id":"0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f","url":"http://localhost:7000/nothing-here","instance_type":"AIU"}'
 ```
 
-`type` must be `instance`. `url` must be a full http or https URL. `instance_type` must be `AIU` or `AIP`. The header must be a valid UUID. A bad request returns HTTP 400. The list of problems, keyed by field name, is in `context`.
+`type` must be `instance`. `url` must be a full http or https URL. `instance_type` must be `AIU` or `AIP`. `organization_id` must be a UUID. The header must be a valid UUID. A bad request returns HTTP 400. The list of problems, keyed by field name, is in `context`.
 
 Every answer, success or error, uses the shared envelope from `dan-common`: success has `type`, `title` and `results`; errors have `type`, `title`, `detail` and sometimes `context`.
 
@@ -164,7 +197,7 @@ $l = New-Object System.Net.HttpListener; $l.Prefixes.Add("http://127.0.0.1:9000/
 **Window 2:** start a job and watch it in one command (run both parts together so the watch starts straight away):
 
 ```
-$h = @{"x-dhruva-user-id"="0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d"}; $id = (Invoke-RestMethod -Method Post -Uri http://localhost:7000/test -ContentType "application/json" -Headers $h -Body '{"type":"instance","url":"http://127.0.0.1:9000/","instance_type":"AIU"}').results.id; 1..60 | % { $r = Invoke-RestMethod http://localhost:7000/test/$id -Headers $h; "$($r.results.status)  " + (($r.results.report.tests | % { "$($_.test_name)=$($_.status)" }) -join "  "); Start-Sleep -Milliseconds 250 }
+$h = @{"x-dhruva-user-id"="0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d"}; $id = (Invoke-RestMethod -Method Post -Uri http://localhost:7000/test -ContentType "application/json" -Headers $h -Body '{"type":"instance","organization_id":"0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f","url":"http://127.0.0.1:9000/","instance_type":"AIU"}').results.id; 1..60 | % { $r = Invoke-RestMethod http://localhost:7000/test/$id -Headers $h; "$($r.results.status)  " + (($r.results.report.tests | % { "$($_.test_name)=$($_.status)" }) -join "  "); Start-Sleep -Milliseconds 250 }
 ```
 
 You will see output like this:
@@ -189,6 +222,9 @@ go test ./...
 
 ```
 main.go                       starts everything (config, database, River, HTTP server)
+openapi.yaml                 the API spec that requests are checked against
+Dockerfile                   builds the server image
+docker-compose.yml           Postgres + migrations + server in one command
 internal/config              reads settings from environment variables
 internal/api                 HTTP routes, handlers, logging and panic recovery
 internal/instancetests       the instance tests and the River job that runs them
