@@ -85,6 +85,41 @@ All settings are environment variables. All are optional. See [.env.example](.en
 | `RIVER_JOB_TIMEOUT` | `5m` | A job running longer than this is cancelled. Keep it larger than the number of tests times `TEST_TIMEOUT` |
 | `TEST_TIMEOUT` | `30s` | One test running longer than this is aborted, and the next test still runs |
 
+## Set up River
+
+River is the job queue. It keeps its jobs in Postgres, so there is nothing extra to install. It needs three things:
+
+1. **A database URL.** River uses the same `DATABASE_URL` as the rest of the server (see [Settings](#settings)).
+2. **A `river` schema.** River keeps its tables in their own schema, called `river`, separate from this app's `testserver` schema. The goose migration creates it (`CREATE SCHEMA IF NOT EXISTS river`), so run the migrations first (see [Setup](#setup)).
+3. **Its tables.** You do not create these. When the server starts, it runs River's own migrations and creates the tables in the `river` schema. This is safe to run on every start. If the tables already exist, nothing changes.
+
+River creates these tables:
+
+| Table | What it holds |
+|---|---|
+| `river_job` | One row per job. Here, one job is one test run |
+| `river_queue` | The queues. This app uses only the `default` queue |
+| `river_leader` | Which server is the leader when several servers run |
+| `river_notification` | Messages that wake the workers up |
+| `river_migration` | Which River migrations have run |
+
+To see them (with the Postgres from [Setup](#setup)):
+
+```
+docker exec river-pg psql -U postgres -d river -c "\dt river.*"
+```
+
+To see the jobs and how each one ended:
+
+```
+docker exec river-pg psql -U postgres -d river -c "SELECT id, state, attempt, created_at, finalized_at FROM river.river_job ORDER BY id DESC LIMIT 5"
+```
+
+How this app uses River:
+- Every `POST /testserver/test` adds one job. A River worker then runs all the tests one after another.
+- `RIVER_MAX_WORKERS` is how many jobs run at the same time. `RIVER_JOB_TIMEOUT` cancels a job that runs too long. Both are in [Settings](#settings).
+- Finished jobs are never deleted, so the full run history stays in `river.river_job`.
+
 ## Run with Docker
 
 The `Dockerfile` builds an image of the server only. It does not start Postgres and does not run the migrations. First do the Postgres, schema and migration steps from "Setup" above, so the database is ready. Docker must be running. In PowerShell, build the image:
