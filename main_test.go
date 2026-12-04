@@ -177,7 +177,9 @@ func TestPostTestSavesRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row.AspID.String() != testUser || row.OrganizationID.String() != testOrg || row.JobID == 0 || row.Url != out.URL || row.InstanceType != "AIP" || row.Status != "QUEUED" {
+	// The worker may already have picked the job up, so the row is QUEUED or RUNNING.
+	if row.AspID.String() != testUser || row.OrganizationID.String() != testOrg || row.JobID == 0 || row.Url != out.URL || row.InstanceType != "AIP" ||
+		(row.Status != "QUEUED" && row.Status != "RUNNING") {
 		t.Errorf("saved row does not match: %+v", row)
 	}
 }
