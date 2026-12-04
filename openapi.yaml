@@ -3,8 +3,60 @@ info:
   title: Instance test runner
   version: 1.0.0
   description: |
-    Runs a set of tests against an AIP or AIU instance URL in the background and
-    shows the results live.
+    Runs a set of tests against an AIU or AIP instance URL in the background
+    and shows the results live. Every path starts with `/testserver`.
+
+    ## How to use it
+
+    1. **Start a run.** `POST /testserver/test` with a URL and an instance type.
+       It answers `202` at once with the run's `id` and the status `QUEUED`.
+    2. **Read the run.** `GET /testserver/test/{id}`, again and again, until the
+       status is final: `PASS`, `FAIL`, `ERROR` or `ABORTED`. Once a second is
+       enough. While the run is going, `report.tests` shows every test with its
+       own status, so the page can show progress.
+    3. **Read the latest run later.** `POST /testserver/test/results/latest`
+       gives the caller's newest run for an instance type and URL. The admin
+       version gives an organization's newest run.
+
+    ## The tests
+
+    Every run has all of these tests, in this order. `test_name` is always one of
+    these three names.
+
+    | `test_name` | `status` | `message` |
+    |---|---|---|
+    | `TLS configured` | `PASS` | `TLS 1.3 is configured and verified.` (the TLS version found, for example `TLS 1.2`) |
+    | | `FAIL` | `TLS is not configured. The URL starts with http, not https.` |
+    | | `FAIL` | `TLS is not configured. A secure connection could not be made.` |
+    | `Notification endpoint` | `PASS` | `Notification endpoint is accessible.` |
+    | | `FAIL` | `Notification endpoint is not configured.` (the server answered 404) |
+    | | `FAIL` | `Notification endpoint could not be reached.` |
+    | `DPoP token validation` | `PASS` | `DPoP token successfully validated.` |
+    | | `FAIL` | `DPoP token could not be validated. The URL could not be reached.` |
+
+    `DPoP token validation` is a placeholder for now. It only checks that the
+    URL answers. These messages are for a test that finished. A test that has
+    not finished has the message `Waiting to run.` (status `QUEUED`) or
+    `Running.` (status `RUNNING`). A test that did not finish has one of these
+    messages with the status `ABORTED`:
+
+    | `message` | Why |
+    |---|---|
+    | `The test timed out after 30s.` | One test ran past its time limit. The next tests still run. |
+    | `The job timed out after 5m0s.` | The whole run ran past its time limit. No more tests run. |
+    | `The job was cancelled.` | The run was stopped, for example the server shut down. |
+
+    The times in these messages are the server's current limits, so they can
+    change. Show the message as it comes. Do not match on its text.
+
+    ## The status of a run
+
+    A run is `QUEUED` until it starts, then `RUNNING`. When every test is done,
+    the status is decided by the tests, with this priority:
+    `ERROR`, then `ABORTED`, then `FAIL`, then `PASS`. So a run is `PASS` only
+    when every test is `PASS`.
+
+    ## Errors
 
     The server checks the basic shape of each request against this file: the
     body is a JSON object, the fields have the right type and the
@@ -19,22 +71,21 @@ info:
     same 404.
 
     Send request bodies as application/json.
-
-    Every run lists all of its tests, in the order they run. Today there are
-    three tests: TLS configured, Notification endpoint and DPoP token
-    validation. TLS configured passes
-    for an https URL with a message such as "TLS 1.3 is configured and
-    verified.", and fails when the URL is not https or no TLS connection can be
-    made. Notification endpoint sends POST /dhruva/v1/consent/notification to
-    the URL. It passes for any answer except 404 and fails with "Notification
-    endpoint is not configured." on a 404. DPoP token validation is a
-    placeholder for now: it only makes sure the URL answers, and then passes.
 servers:
   - url: http://localhost:8080
+
+tags:
+  - name: Health
+    description: Is the server up.
+  - name: Test runs
+    description: Start a run and read it. The caller is the x-dhruva-user-id header.
+  - name: Admin
+    description: Read runs of any user in an organization.
 
 paths:
   /testserver/healthz:
     get:
+      tags: [Health]
       summary: Readiness check
       operationId: healthz
       responses:
@@ -52,6 +103,7 @@ paths:
 
   /testserver/test:
     post:
+      tags: [Test runs]
       summary: Start a test run
       description: |
         Queues one background job that runs all tests for the instance type
@@ -66,11 +118,21 @@ paths:
           application/json:
             schema:
               $ref: "#/components/schemas/StartTestRequest"
-            example:
-              type: instance
-              url: https://aip.example.com
-              instance_type: AIP
-              organization_id: 0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f
+            examples:
+              aip:
+                summary: An AIP instance
+                value:
+                  type: instance
+                  url: https://aip.example.com
+                  instance_type: AIP
+                  organization_id: 0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f
+              aiu:
+                summary: An AIU instance
+                value:
+                  type: instance
+                  url: https://aiu.example.com
+                  instance_type: AIU
+                  organization_id: 0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f
       responses:
         "202":
           description: The job is queued.
@@ -96,6 +158,7 @@ paths:
 
   /testserver/test/{id}:
     get:
+      tags: [Test runs]
       summary: Get one run with its live test results
       description: |
         Returns a run of the caller. An unknown id and another user's run both
@@ -136,6 +199,36 @@ paths:
                           - test_name: TLS configured
                             status: PASS
                             message: TLS 1.3 is configured and verified.
+                            created_at: "2026-12-03T06:00:09.415Z"
+                            updated_at: "2026-12-03T06:00:09.43Z"
+                          - test_name: Notification endpoint
+                            status: PASS
+                            message: Notification endpoint is accessible.
+                            created_at: "2026-12-03T06:00:09.415Z"
+                            updated_at: "2026-12-03T06:00:09.43Z"
+                          - test_name: DPoP token validation
+                            status: PASS
+                            message: DPoP token successfully validated.
+                            created_at: "2026-12-03T06:00:09.415Z"
+                            updated_at: "2026-12-03T06:00:09.43Z"
+                failed:
+                  summary: Run finished and failed (the URL is http, so there is no TLS)
+                  value:
+                    type: urn:dhruva:cm:Success
+                    title: Success
+                    results:
+                      id: 0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d
+                      organization_id: 0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f
+                      url: http://aip.example.com
+                      instance_type: AIP
+                      status: FAIL
+                      created_at: "2026-12-03T06:00:09.319608Z"
+                      updated_at: "2026-12-03T06:00:09.43Z"
+                      report:
+                        tests:
+                          - test_name: TLS configured
+                            status: FAIL
+                            message: TLS is not configured. The URL starts with http, not https.
                             created_at: "2026-12-03T06:00:09.415Z"
                             updated_at: "2026-12-03T06:00:09.43Z"
                           - test_name: Notification endpoint
@@ -217,6 +310,7 @@ paths:
 
   /testserver/test/results/latest:
     post:
+      tags: [Test runs]
       summary: Get the caller's latest run for an instance type and URL
       description: |
         Returns the run with the newest updated_at for the caller (from the
@@ -278,6 +372,7 @@ paths:
 
   /testserver/admin/test/results/latest:
     post:
+      tags: [Admin]
       summary: Get an organization's latest run for an instance type and URL
       description: |
         Admin view. Returns the run with the newest updated_at for the given
@@ -360,15 +455,19 @@ components:
       properties:
         type:
           type: string
+          description: Always "instance".
           example: instance
         url:
           type: string
+          description: The full http or https URL of the instance to test.
           example: https://aip.example.com
         instance_type:
           type: string
+          description: The kind of instance, "AIU" or "AIP".
           example: AIP
         organization_id:
           type: string
+          description: The organization the run belongs to, a UUID.
           example: 0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f
 
     LatestRequest:
@@ -381,9 +480,11 @@ components:
       properties:
         instance_type:
           type: string
+          description: The kind of instance, "AIU" or "AIP".
           example: AIP
         url:
           type: string
+          description: The full http or https URL that was tested.
           example: https://aip.example.com
 
     AdminLatestRequest:
@@ -396,12 +497,15 @@ components:
       properties:
         instance_type:
           type: string
+          description: The kind of instance, "AIU" or "AIP".
           example: AIP
         organization_id:
           type: string
+          description: The organization to look in, a UUID.
           example: 0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f
         url:
           type: string
+          description: The full http or https URL that was tested.
           example: https://aip.example.com
 
     HealthResponse:
@@ -439,22 +543,28 @@ components:
         id:
           type: string
           format: uuid
+          description: The id of the run. Use it to read the run.
         organization_id:
           type: string
           format: uuid
         url:
           type: string
+          description: The URL that was tested.
         instance_type:
           type: string
           enum: [AIU, AIP]
         status:
-          $ref: "#/components/schemas/Status"
+          allOf:
+            - $ref: "#/components/schemas/Status"
+          description: The status of the whole run. Final when it is PASS, FAIL, ERROR or ABORTED.
         created_at:
           type: string
           format: date-time
+          description: When the run was started (UTC).
         updated_at:
           type: string
           format: date-time
+          description: When the run last changed (UTC).
         report:
           description: |
             The live test results. Left out of the POST /testserver/test answer. After the
@@ -473,24 +583,39 @@ components:
       properties:
         test_name:
           type: string
+          enum: [TLS configured, Notification endpoint, DPoP token validation]
+          description: The name of the test. See "The tests" at the top for what each one does.
         status:
-          $ref: "#/components/schemas/Status"
+          allOf:
+            - $ref: "#/components/schemas/Status"
+          description: The status of this test.
         message:
           type: string
+          description: |
+            A short sentence to show to the user. It is always present. See
+            "The tests" at the top for every message. Show it as it comes.
         created_at:
           type: string
           format: date-time
+          description: When the run started (UTC). The same for every test of a run.
         updated_at:
           type: string
           format: date-time
+          description: When this test last changed (UTC). It changes when the test finishes.
 
     Status:
       type: string
       description: |
         QUEUED and RUNNING are in progress. PASS, FAIL, ERROR and ABORTED are
-        final. FAIL means a test found a problem, ERROR means something
-        unexpected happened (like a panic) and ABORTED means the job or test
-        ran past its time limit and was killed.
+        final.
+        - QUEUED: waiting to start.
+        - RUNNING: running now.
+        - PASS: the test passed.
+        - FAIL: the test ran and found a problem.
+        - ERROR: something unexpected happened (like a panic).
+        - ABORTED: the test did not finish. It ran past its time limit, the whole
+          run ran past its time limit, or the run was cancelled (for example the
+          server shut down). The test's message says which.
       enum: [QUEUED, RUNNING, PASS, FAIL, ERROR, ABORTED]
 
     Problem:
