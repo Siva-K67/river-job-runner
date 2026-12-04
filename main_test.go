@@ -260,7 +260,8 @@ func waitForRun(t *testing.T, base string, id uuid.UUID) runResponse {
 func TestGetTestRunsInstanceTests(t *testing.T) {
 	base := startServer(t)
 	// A plain http server: no TLS, so the TLS test fails. It answers 401 on the
-	// notification endpoint, which means the endpoint exists.
+	// notification endpoint, which means the endpoint exists. The URL answers, so
+	// the DPoP test passes.
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/dhruva/v1/consent/notification" {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -276,6 +277,7 @@ func TestGetTestRunsInstanceTests(t *testing.T) {
 	want := []struct{ name, status, message string }{
 		{"TLS configured", "FAIL", httpMessage},
 		{"Notification endpoint", "PASS", "Notification endpoint is accessible."},
+		{"DPoP token validation", "PASS", "DPoP token successfully validated."}, // the URL answers
 	}
 	if len(got.Report.Tests) != len(want) {
 		t.Fatalf("got %d tests, want %d", len(got.Report.Tests), len(want))
@@ -348,7 +350,7 @@ func TestWorkerUpdatesRowWithoutGet(t *testing.T) {
 			Status string `json:"status"`
 		} `json:"tests"`
 	}
-	if err := json.Unmarshal(row.Report, &report); err != nil || len(report.Tests) != 2 {
+	if err := json.Unmarshal(row.Report, &report); err != nil || len(report.Tests) != 3 {
 		t.Fatalf("report = %s, err = %v", row.Report, err)
 	}
 	if !row.UpdatedAt.After(row.CreatedAt) {
@@ -380,22 +382,33 @@ func TestGetTestNotFound(t *testing.T) {
 	}
 }
 
-func TestTLSAndNotificationResults(t *testing.T) {
+func TestEveryTestResult(t *testing.T) {
 	base := startServer(t)
-	notFound := httptest.NewServer(http.HandlerFunc(http.NotFound)) // 404 on every path
+	notFound := httptest.NewServer(http.HandlerFunc(http.NotFound)) // answers 404 on every path
 	defer notFound.Close()
-	// No server listens on port 1.
-	const noConnection = "TLS is not configured. A secure connection could not be made."
+
+	const (
+		noConnection  = "TLS is not configured. A secure connection could not be made."
+		notifMissing  = "Notification endpoint is not configured."
+		notifNoAnswer = "Notification endpoint could not be reached."
+		dpopOK        = "DPoP token successfully validated."
+		dpopNoAnswer  = "DPoP token could not be validated. The URL could not be reached."
+	)
+	type result struct{ status, message string }
+	// Each case lists the expected result of the three tests, in order. No
+	// server listens on port 1.
 	cases := []struct {
-		name, url                string
-		instanceType             string
-		tlsMessage, notifMessage string
-		notifStatus              string
+		name, url, instanceType string
+		tls, notif, dpop        result
 	}{
-		{"http url, nothing listening", "http://127.0.0.1:1", "AIU", httpMessage, "Notification endpoint could not be reached.", "FAIL"},
-		{"https url, nothing listening", "https://127.0.0.1:1", "AIU", noConnection, "Notification endpoint could not be reached.", "FAIL"},
-		{"http url, endpoint missing (AIU)", notFound.URL, "AIU", httpMessage, "Notification endpoint is not configured.", "FAIL"},
-		{"http url, endpoint missing (AIP)", notFound.URL, "AIP", httpMessage, "Notification endpoint is not configured.", "FAIL"},
+		{"http url, nothing listening", "http://127.0.0.1:1", "AIU",
+			result{"FAIL", httpMessage}, result{"FAIL", notifNoAnswer}, result{"FAIL", dpopNoAnswer}},
+		{"https url, nothing listening", "https://127.0.0.1:1", "AIP",
+			result{"FAIL", noConnection}, result{"FAIL", notifNoAnswer}, result{"FAIL", dpopNoAnswer}},
+		{"http url that answers 404 (AIU)", notFound.URL, "AIU",
+			result{"FAIL", httpMessage}, result{"FAIL", notifMissing}, result{"PASS", dpopOK}},
+		{"http url that answers 404 (AIP)", notFound.URL, "AIP",
+			result{"FAIL", httpMessage}, result{"FAIL", notifMissing}, result{"PASS", dpopOK}},
 	}
 	for _, tc := range cases {
 		body := fmt.Sprintf(`{"type":"instance","organization_id":%q,"url":%q,"instance_type":%q}`, testOrg, tc.url, tc.instanceType)
@@ -408,17 +421,18 @@ func TestTLSAndNotificationResults(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := waitForRun(t, base, started.ID)
-		if got.Status != "FAIL" || len(got.Report.Tests) != 2 {
-			t.Fatalf("%s: status = %s, tests = %d, want FAIL and 2", tc.name, got.Status, len(got.Report.Tests))
+		if got.Status != "FAIL" || len(got.Report.Tests) != 3 { // the TLS test always fails here
+			t.Fatalf("%s: status = %s, tests = %d, want FAIL and 3", tc.name, got.Status, len(got.Report.Tests))
 		}
-		tls, notif := got.Report.Tests[0], got.Report.Tests[1]
-		if tls.Name != "TLS configured" || tls.Status != "FAIL" || tls.Message != tc.tlsMessage {
-			t.Errorf("%s: tls = %s %s %q, want TLS configured FAIL %q", tc.name, tls.Name, tls.Status, tls.Message, tc.tlsMessage)
-		}
-		if notif.Name != "Notification endpoint" || notif.Status != tc.notifStatus || notif.Message != tc.notifMessage {
-			t.Errorf("%s: notification = %s %s %q, want Notification endpoint %s %q", tc.name, notif.Name, notif.Status, notif.Message, tc.notifStatus, tc.notifMessage)
-		}
-		for _, x := range got.Report.Tests {
+		want := []struct {
+			name string
+			result
+		}{{"TLS configured", tc.tls}, {"Notification endpoint", tc.notif}, {"DPoP token validation", tc.dpop}}
+		for i, w := range want {
+			x := got.Report.Tests[i]
+			if x.Name != w.name || x.Status != w.status || x.Message != w.message {
+				t.Errorf("%s: test %d = %s %s %q, want %s %s %q", tc.name, i, x.Name, x.Status, x.Message, w.name, w.status, w.message)
+			}
 			if x.CreatedAt.IsZero() || x.UpdatedAt.Before(x.CreatedAt) {
 				t.Errorf("%s: test %s has bad times: %v %v", tc.name, x.Name, x.CreatedAt, x.UpdatedAt)
 			}
@@ -451,10 +465,10 @@ func TestTimedOutJobIsAborted(t *testing.T) {
 	base := startServerWith(t, map[string]string{"RIVER_JOB_TIMEOUT": "3s"})
 
 	got := waitForRun(t, base, startRun(t, base, hangingTLSURL(t)))
-	if got.Status != "ABORTED" || len(got.Report.Tests) != 2 {
-		t.Fatalf("status = %s, tests = %d, want ABORTED and 2", got.Status, len(got.Report.Tests))
+	if got.Status != "ABORTED" || len(got.Report.Tests) != 3 {
+		t.Fatalf("status = %s, tests = %d, want ABORTED and 3", got.Status, len(got.Report.Tests))
 	}
-	// The TLS test was running and the notification test never started.
+	// The TLS test was running and the other tests never started.
 	for _, tc := range got.Report.Tests {
 		if tc.Status != "ABORTED" || !strings.Contains(tc.Message, "The job timed out after 3s.") {
 			t.Errorf("test %s = %s %q, want ABORTED saying the job timed out", tc.Name, tc.Status, tc.Message)
@@ -462,13 +476,14 @@ func TestTimedOutJobIsAborted(t *testing.T) {
 	}
 }
 
-// A test that goes over TEST_TIMEOUT is ABORTED, and the next test still runs.
+// A test that goes over TEST_TIMEOUT is ABORTED, and the next test still runs
+// (and is ABORTED too here, because the server never answers any of them).
 func TestTestOverTimeLimitIsAborted(t *testing.T) {
 	base := startServerWith(t, map[string]string{"TEST_TIMEOUT": "2s"})
 
 	got := waitForRun(t, base, startRun(t, base, hangingTLSURL(t)))
-	if got.Status != "ABORTED" || len(got.Report.Tests) != 2 {
-		t.Fatalf("status = %s, tests = %d, want ABORTED and 2", got.Status, len(got.Report.Tests))
+	if got.Status != "ABORTED" || len(got.Report.Tests) != 3 {
+		t.Fatalf("status = %s, tests = %d, want ABORTED and 3", got.Status, len(got.Report.Tests))
 	}
 	// The server never answers, so each test waits for its own 2s limit.
 	for _, tc := range got.Report.Tests {
@@ -581,8 +596,8 @@ func TestLatestResultPicksMostRecentlyUpdated(t *testing.T) {
 	if err := json.Unmarshal(results(t, body), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.ID != second || got.Status != "FAIL" || len(got.Report.Tests) != 2 {
-		t.Errorf("got id %s status %s tests %d, want id %s FAIL 2", got.ID, got.Status, len(got.Report.Tests), second)
+	if got.ID != second || got.Status != "FAIL" || len(got.Report.Tests) != 3 {
+		t.Errorf("got id %s status %s tests %d, want id %s FAIL 3", got.ID, got.Status, len(got.Report.Tests), second)
 	}
 }
 

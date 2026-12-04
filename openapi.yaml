@@ -21,12 +21,14 @@ info:
     Send request bodies as application/json.
 
     Every run lists all of its tests, in the order they run. Today there are
-    two tests: TLS configured and Notification endpoint. TLS configured passes
+    three tests: TLS configured, Notification endpoint and DPoP token
+    validation. TLS configured passes
     for an https URL with a message such as "TLS 1.3 is configured and
     verified.", and fails when the URL is not https or no TLS connection can be
     made. Notification endpoint sends POST /dhruva/v1/consent/notification to
     the URL. It passes for any answer except 404 and fails with "Notification
-    endpoint is not configured." on a 404.
+    endpoint is not configured." on a 404. DPoP token validation is a
+    placeholder for now: it only makes sure the URL answers, and then passes.
 servers:
   - url: http://localhost:8080
 
@@ -141,6 +143,11 @@ paths:
                             message: Notification endpoint is accessible.
                             created_at: "2026-12-03T06:00:09.415Z"
                             updated_at: "2026-12-03T06:00:09.43Z"
+                          - test_name: DPoP token validation
+                            status: PASS
+                            message: DPoP token successfully validated.
+                            created_at: "2026-12-03T06:00:09.415Z"
+                            updated_at: "2026-12-03T06:00:09.43Z"
                 running:
                   summary: Run still in progress
                   value:
@@ -166,6 +173,11 @@ paths:
                             message: Waiting to run.
                             created_at: "2026-12-03T06:00:09.415Z"
                             updated_at: "2026-12-03T06:00:09.415Z"
+                          - test_name: DPoP token validation
+                            status: QUEUED
+                            message: Waiting to run.
+                            created_at: "2026-12-03T06:00:09.415Z"
+                            updated_at: "2026-12-03T06:00:09.415Z"
                 aborted:
                   summary: Job ran past its time limit and was killed
                   value:
@@ -187,6 +199,11 @@ paths:
                             created_at: "2026-12-03T06:00:09.415Z"
                             updated_at: "2026-12-03T06:05:09.5Z"
                           - test_name: Notification endpoint
+                            status: ABORTED
+                            message: The job timed out after 5m0s.
+                            created_at: "2026-12-03T06:00:09.415Z"
+                            updated_at: "2026-12-03T06:05:09.5Z"
+                          - test_name: DPoP token validation
                             status: ABORTED
                             message: The job timed out after 5m0s.
                             created_at: "2026-12-03T06:00:09.415Z"
@@ -247,6 +264,11 @@ paths:
                         message: Notification endpoint is accessible.
                         created_at: "2026-12-03T06:00:09.415Z"
                         updated_at: "2026-12-03T06:00:09.43Z"
+                      - test_name: DPoP token validation
+                        status: PASS
+                        message: DPoP token successfully validated.
+                        created_at: "2026-12-03T06:00:09.415Z"
+                        updated_at: "2026-12-03T06:00:09.43Z"
         "400":
           $ref: "#/components/responses/BadRequest"
         "404":
@@ -299,7 +321,12 @@ paths:
                         updated_at: "2026-12-03T06:00:09.43Z"
                       - test_name: Notification endpoint
                         status: FAIL
-                        message: Notification endpoint is not configured.
+                        message: Notification endpoint could not be reached.
+                        created_at: "2026-12-03T06:00:09.415Z"
+                        updated_at: "2026-12-03T06:00:09.43Z"
+                      - test_name: DPoP token validation
+                        status: FAIL
+                        message: DPoP token could not be validated. The URL could not be reached.
                         created_at: "2026-12-03T06:00:09.415Z"
                         updated_at: "2026-12-03T06:00:09.43Z"
         "400":

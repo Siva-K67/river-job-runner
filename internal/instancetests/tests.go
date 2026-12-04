@@ -65,12 +65,7 @@ func notificationEndpoint(rawURL string) livestatus.Test {
 		}
 		req.Header.Set("Content-Type", "application/json")
 
-		client := &http.Client{
-			Timeout: 10 * time.Second,
-			// A redirect is an answer too, so do not follow it.
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		}
-		resp, err := client.Do(req)
+		resp, err := httpClient().Do(req)
 		if err != nil {
 			if ctx.Err() != nil {
 				return "", ctx.Err() // the time limit was hit, not a connection problem
@@ -84,4 +79,34 @@ func notificationEndpoint(rawURL string) livestatus.Test {
 		}
 		return "Notification endpoint is accessible.", nil
 	})
+}
+
+// dpopValidation is a placeholder: it does not check any DPoP token yet. It
+// only makes sure the URL exists, meaning it answers a request, and then passes.
+// Replace the body with the real DPoP check when it is defined.
+func dpopValidation(rawURL string) livestatus.Test {
+	return livestatus.NewTest("DPoP token validation", func(ctx context.Context) (string, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+		if err != nil {
+			return "", fmt.Errorf("bad url %q: %w", rawURL, err)
+		}
+		resp, err := httpClient().Do(req)
+		if err != nil {
+			if ctx.Err() != nil {
+				return "", ctx.Err() // the time limit was hit, not a connection problem
+			}
+			return "", livestatus.Failf("DPoP token could not be validated. The URL could not be reached.")
+		}
+		defer resp.Body.Close()
+		return "DPoP token successfully validated.", nil
+	})
+}
+
+// httpClient is the client the tests use. A redirect is an answer too, so it
+// does not follow redirects.
+func httpClient() *http.Client {
+	return &http.Client{
+		Timeout:       10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }

@@ -68,6 +68,7 @@ func aiuTests(url string) []livestatus.Test {
 	return []livestatus.Test{
 		tlsConfigured(url, nil),
 		notificationEndpoint(url),
+		dpopValidation(url),
 	}
 }
 
@@ -77,5 +78,6 @@ func aipTests(url string) []livestatus.Test {
 	return []livestatus.Test{
 		tlsConfigured(url, nil),
 		notificationEndpoint(url),
+		dpopValidation(url),
 	}
 }

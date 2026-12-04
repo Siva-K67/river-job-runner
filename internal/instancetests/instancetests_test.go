@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -16,8 +17,8 @@ import (
 func TestTestsForPicksByInstanceType(t *testing.T) {
 	for _, typ := range []string{"AIU", "AIP"} {
 		tests, err := testsFor(typ, "http://example.test")
-		if err != nil || len(tests) != 2 || tests[0].Name() != "TLS configured" || tests[1].Name() != "Notification endpoint" {
-			t.Errorf("%s: got %d tests, err %v, want TLS configured and Notification endpoint", typ, len(tests), err)
+		if err != nil || len(tests) != 3 || tests[0].Name() != "TLS configured" || tests[1].Name() != "Notification endpoint" || tests[2].Name() != "DPoP token validation" {
+			t.Errorf("%s: got %d tests, err %v, want TLS configured, Notification endpoint and DPoP token validation", typ, len(tests), err)
 		}
 	}
 	if _, err := testsFor("XYZ", "http://example.test"); err == nil {
@@ -199,4 +200,45 @@ func TestNotificationEndpointStopsWhenContextEnds(t *testing.T) {
 	if time.Since(start) > 3*time.Second {
 		t.Errorf("took %s, want it to stop near the time limit", time.Since(start))
 	}
+}
+
+// The DPoP test is a placeholder: it passes when the URL answers, with any
+// status, and fails when the URL does not exist.
+func TestDPoPValidation(t *testing.T) {
+	const passed = "DPoP token successfully validated."
+	const unreachable = "DPoP token could not be validated. The URL could not be reached."
+
+	for _, status := range []int{200, 301, 401, 404, 500} {
+		t.Run(fmt.Sprintf("url answers %d", status), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
+			defer srv.Close()
+			msg, err := dpopValidation(srv.URL).Run(context.Background())
+			if err != nil || msg != passed {
+				t.Errorf("got %q, err %v, want %q", msg, err, passed)
+			}
+		})
+	}
+
+	// Nothing answers on this port.
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closedAddr := l.Addr().String()
+	l.Close()
+
+	t.Run("url does not exist", func(t *testing.T) {
+		_, err := dpopValidation("http://" + closedAddr).Run(context.Background())
+		if err == nil || err.Error() != unreachable {
+			t.Errorf("err = %v, want %q", err, unreachable)
+		}
+	})
+	t.Run("https url with an untrusted certificate", func(t *testing.T) {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+		defer srv.Close()
+		_, err := dpopValidation(srv.URL).Run(context.Background())
+		if err == nil || err.Error() != unreachable {
+			t.Errorf("err = %v, want %q", err, unreachable)
+		}
+	})
 }

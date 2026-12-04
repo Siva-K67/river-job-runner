@@ -16,6 +16,7 @@ The tests today (the same for `AIU` and `AIP`):
 |---|---|---|
 | `TLS configured` | The URL is `https://` and a TLS connection with a valid certificate can be made | `PASS` with the TLS version it found: "TLS 1.3 is configured and verified." `FAIL` with "TLS is not configured. The URL starts with http, not https." for an `http://` URL. `FAIL` with "TLS is not configured. A secure connection could not be made." if an `https://` URL cannot make a TLS connection |
 | `Notification endpoint` | `POST <url>/dhruva/v1/consent/notification` with an empty JSON body `{}`. Any answer except 404 means the endpoint exists (even 400 or 401) | `PASS` with "Notification endpoint is accessible." `FAIL` with "Notification endpoint is not configured." on a 404. `FAIL` with "Notification endpoint could not be reached." if there is no answer at all |
+| `DPoP token validation` | A placeholder for now. It does not check any DPoP token yet. It only makes sure the URL exists, meaning it answers a request (any status) | `PASS` with "DPoP token successfully validated." `FAIL` with "DPoP token could not be validated. The URL could not be reached." if the URL does not answer |
 
 Status meanings:
 - `FAIL`: the test ran properly and found a problem.
@@ -173,7 +174,8 @@ Example answer:
     "report": {
       "tests": [
         { "test_name": "TLS configured", "status": "FAIL", "message": "TLS is not configured. The URL starts with http, not https.", "created_at": "2026-11-30T09:26:10.879Z", "updated_at": "2026-11-30T09:26:10.9Z" },
-        { "test_name": "Notification endpoint", "status": "PASS", "message": "Notification endpoint is accessible.", "created_at": "2026-11-30T09:26:10.879Z", "updated_at": "2026-11-30T09:26:10.95Z" }
+        { "test_name": "Notification endpoint", "status": "PASS", "message": "Notification endpoint is accessible.", "created_at": "2026-11-30T09:26:10.879Z", "updated_at": "2026-11-30T09:26:10.95Z" },
+        { "test_name": "DPoP token validation", "status": "PASS", "message": "DPoP token successfully validated.", "created_at": "2026-11-30T09:26:10.879Z", "updated_at": "2026-11-30T09:26:11.0Z" }
       ]
     }
   }
@@ -203,7 +205,7 @@ The job updates the row in `testserver.instance_test_runs` itself every time a t
 
 ## Watch it live in the terminal
 
-The tests finish in milliseconds, so there is usually nothing to watch. To see the status change, use a server that accepts the connection and then never answers. The TLS test stays `RUNNING` for 10 seconds and ends as `FAIL`, and then the notification test does the same.
+The tests finish in milliseconds, so there is usually nothing to watch. To see the status change, use a server that accepts the connection and then never answers. The TLS test stays `RUNNING` for 10 seconds and ends as `FAIL`, and then the notification test and the DPoP test do the same.
 
 **Window 3:** run this and leave it open:
 
@@ -220,9 +222,10 @@ $h = @{"x-dhruva-user-id"="0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d"}; $id = (Invoke
 You will see output like this (each line repeats for about 10 seconds while that test waits):
 
 ```
-RUNNING  TLS configured=RUNNING  Notification endpoint=QUEUED
-RUNNING  TLS configured=FAIL  Notification endpoint=RUNNING
-FAIL  TLS configured=FAIL  Notification endpoint=FAIL
+RUNNING  TLS configured=RUNNING  Notification endpoint=QUEUED  DPoP token validation=QUEUED
+RUNNING  TLS configured=FAIL  Notification endpoint=RUNNING  DPoP token validation=QUEUED
+RUNNING  TLS configured=FAIL  Notification endpoint=FAIL  DPoP token validation=RUNNING
+FAIL  TLS configured=FAIL  Notification endpoint=FAIL  DPoP token validation=FAIL
 ```
 
 ## Run the automated tests
