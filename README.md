@@ -87,31 +87,13 @@ All settings are environment variables. All are optional. See [.env.example](.en
 
 ## Run with Docker
 
-Docker must be running. On Windows, run these commands in PowerShell (in Git Bash, `docker compose up --build` can stop with an "additional privileges requested" error). One command starts Postgres, applies the migrations and starts the server:
-
-```
-docker compose up --build
-```
-
-The server is then on http://localhost:7000 and Postgres on localhost:5434 (user `postgres`, password `river`, database `river`). The first build downloads images and Go packages, so it takes a few minutes. Stop everything with Ctrl+C, or from another window:
-
-```
-docker compose down
-```
-
-The database data is kept in a Docker volume. To delete it as well, add `-v` to `docker compose down`. If you started this project before `search_path` was added, delete the volume once, because the old tables were created differently.
-
-If port 5434 or 7000 is already used, pick other ports. In PowerShell:
-
-```
-$env:DB_PORT = "5435"; $env:APP_PORT = "7001"; docker compose up --build
-```
-
-To run only the server image, against a Postgres you started yourself (the migrations must already be applied), build it and pass `DATABASE_URL`. Inside a container `localhost` is the container itself, so on Docker Desktop use `host.docker.internal` for the Postgres on your computer:
+The `Dockerfile` builds an image of the server only. It does not start Postgres and does not run the migrations. First do the Postgres, schema and migration steps from "Setup" above, so the database is ready. Docker must be running. In PowerShell, build the image:
 
 ```
 docker build -t river-job-runner .
 ```
+
+Then start the server. Inside a container `localhost` is the container itself, so on Docker Desktop use `host.docker.internal` for the Postgres on your computer. The server is then on http://localhost:7000:
 
 ```
 docker run -p 7000:8080 -e DATABASE_URL="postgres://postgres:river@host.docker.internal:5434/river?search_path=testserver" river-job-runner
@@ -230,7 +212,6 @@ go test ./...
 main.go                       starts everything (config, database, River, HTTP server)
 openapi.yaml                 the API spec that requests are checked against
 Dockerfile                   builds the server image
-docker-compose.yml           Postgres + migrations + server in one command
 internal/config              reads settings from environment variables
 internal/api                 HTTP routes, handlers, logging and panic recovery
 internal/instancetests       the instance tests and the River job that runs them
