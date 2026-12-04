@@ -25,7 +25,8 @@ import (
 )
 
 // riverSchema is the Postgres schema that holds River's own tables. It is
-// created by the goose migration.
+// created by the goose migration. The app's own tables use the schema from
+// search_path in DATABASE_URL instead.
 const riverSchema = "river"
 
 func main() {

@@ -18,6 +18,10 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
+// schema is the Postgres schema the tests use, same as the real app. The
+// connection string sets search_path to it, so the SQL needs no schema names.
+const schema = "testserver"
+
 // URL is the connection string of the database started by Run.
 var URL string
 
@@ -38,7 +42,7 @@ func Run(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "cannot start Postgres with Docker (is Docker running?): %v\n", err)
 		os.Exit(1)
 	}
-	URL, err = ctr.ConnectionString(ctx, "sslmode=disable")
+	URL, err = ctr.ConnectionString(ctx, "sslmode=disable", "search_path="+schema)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "cannot get database URL: %v\n", err)
 		os.Exit(1)
@@ -62,5 +66,10 @@ func migrate(url string) error {
 		return err
 	}
 	defer conn.Close()
+	// goose creates its version table in the search_path schema before running
+	// any migration, so the schema must exist first.
+	if _, err := conn.Exec("CREATE SCHEMA IF NOT EXISTS " + schema); err != nil {
+		return fmt.Errorf("create schema: %w", err)
+	}
 	return goose.Up(conn, dir)
 }

@@ -2,8 +2,11 @@
 package config
 
 import (
+	"errors"
 	"fmt"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -22,11 +25,14 @@ type Config struct {
 func Load(getenv func(string) string) (Config, error) {
 	cfg := Config{
 		Addr:            orDefault(getenv("HTTP_ADDR"), ":8080"),
-		DatabaseURL:     orDefault(getenv("DATABASE_URL"), "postgres://postgres:river@localhost:5434/river"),
+		DatabaseURL:     orDefault(getenv("DATABASE_URL"), "postgres://postgres:river@localhost:5434/river?search_path=testserver"),
 		OpenAPIPath:     orDefault(getenv("OPENAPI_PATH"), "openapi.yaml"),
 		RiverMaxWorkers: 5,
 		RiverJobTimeout: 5 * time.Minute,
 		TestTimeout:     30 * time.Second,
+	}
+	if err := validateDatabaseURL(cfg.DatabaseURL); err != nil {
+		return Config{}, err
 	}
 	if v := getenv("RIVER_MAX_WORKERS"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -50,6 +56,22 @@ func Load(getenv func(string) string) (Config, error) {
 		cfg.TestTimeout = d
 	}
 	return cfg, nil
+}
+
+// validateDatabaseURL makes sure DATABASE_URL is a postgres URL with a
+// search_path, so the app never silently falls back to the public schema.
+func validateDatabaseURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return errors.New("DATABASE_URL is not a valid URL")
+	}
+	if u.Scheme != "postgres" && u.Scheme != "postgresql" {
+		return fmt.Errorf("DATABASE_URL must start with postgres:// or postgresql://, got scheme %q", u.Scheme)
+	}
+	if strings.TrimSpace(u.Query().Get("search_path")) == "" {
+		return errors.New("DATABASE_URL must include a non-empty search_path, e.g. ?search_path=testserver")
+	}
+	return nil
 }
 
 func orDefault(v, def string) string {

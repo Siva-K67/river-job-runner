@@ -1,11 +1,12 @@
 -- +goose Up
--- Two schemas: "river" holds River's own tables (the server creates them at
--- startup) and "testserver" holds this app's tables.
+-- This app's tables go in the schema named by search_path in DATABASE_URL, so
+-- nothing here names a schema. That schema must already exist (goose creates its
+-- version table in it before running this file). River's own tables live in a
+-- separate "river" schema, which the server fills at startup.
 CREATE SCHEMA IF NOT EXISTS river;
-CREATE SCHEMA testserver;
 
 -- One row per instance test run. job_id points at the River job that runs it.
-CREATE TABLE testserver.instance_test_runs (
+CREATE TABLE instance_test_runs (
     id              UUID PRIMARY KEY DEFAULT uuidv7(),
     asp_id          UUID NOT NULL,
     organization_id UUID NOT NULL,
@@ -19,6 +20,5 @@ CREATE TABLE testserver.instance_test_runs (
 );
 
 -- +goose Down
-DROP TABLE IF EXISTS testserver.instance_test_runs;
-DROP SCHEMA IF EXISTS testserver;
+DROP TABLE IF EXISTS instance_test_runs;
 -- The river schema is left in place: River's tables live in it.

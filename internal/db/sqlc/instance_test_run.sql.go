@@ -12,7 +12,7 @@ import (
 )
 
 const createInstanceTestRun = `-- name: CreateInstanceTestRun :one
-INSERT INTO testserver.instance_test_runs (asp_id, organization_id, url, instance_type, job_id, status)
+INSERT INTO instance_test_runs (asp_id, organization_id, url, instance_type, job_id, status)
 VALUES ($1, $2, $3, $4, $5, $6)
 RETURNING id, asp_id, organization_id, url, instance_type, job_id, status, report, created_at, updated_at
 `
@@ -53,7 +53,7 @@ func (q *Queries) CreateInstanceTestRun(ctx context.Context, arg CreateInstanceT
 
 const getInstanceTestRun = `-- name: GetInstanceTestRun :one
 SELECT id, asp_id, organization_id, url, instance_type, job_id, status, report, created_at, updated_at
-FROM testserver.instance_test_runs
+FROM instance_test_runs
 WHERE id = $1
 `
 
@@ -77,7 +77,7 @@ func (q *Queries) GetInstanceTestRun(ctx context.Context, id uuid.UUID) (Instanc
 
 const getLatestInstanceTestRun = `-- name: GetLatestInstanceTestRun :one
 SELECT id, asp_id, organization_id, url, instance_type, job_id, status, report, created_at, updated_at
-FROM testserver.instance_test_runs
+FROM instance_test_runs
 WHERE asp_id = $1 AND instance_type = $2 AND url = $3
 ORDER BY updated_at DESC
 LIMIT 1
@@ -110,7 +110,7 @@ func (q *Queries) GetLatestInstanceTestRun(ctx context.Context, arg GetLatestIns
 
 const getLatestInstanceTestRunByOrganization = `-- name: GetLatestInstanceTestRunByOrganization :one
 SELECT id, asp_id, organization_id, url, instance_type, job_id, status, report, created_at, updated_at
-FROM testserver.instance_test_runs
+FROM instance_test_runs
 WHERE organization_id = $1 AND instance_type = $2 AND url = $3
 ORDER BY updated_at DESC
 LIMIT 1
@@ -143,7 +143,7 @@ func (q *Queries) GetLatestInstanceTestRunByOrganization(ctx context.Context, ar
 }
 
 const updateInstanceTestRun = `-- name: UpdateInstanceTestRun :one
-UPDATE testserver.instance_test_runs
+UPDATE instance_test_runs
 SET status = $1,
     report = $2::jsonb,
     updated_at = CASE
@@ -180,7 +180,7 @@ func (q *Queries) UpdateInstanceTestRun(ctx context.Context, arg UpdateInstanceT
 }
 
 const updateInstanceTestRunByJobID = `-- name: UpdateInstanceTestRunByJobID :exec
-UPDATE testserver.instance_test_runs
+UPDATE instance_test_runs
 SET status = $1,
     report = $2::jsonb,
     updated_at = CASE

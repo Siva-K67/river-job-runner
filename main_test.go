@@ -578,7 +578,7 @@ func TestLatestResultUsesUpdatedAtNotCreatedAt(t *testing.T) {
 	}
 	defer pool.Close()
 	_, err = pool.Exec(context.Background(),
-		`UPDATE testserver.instance_test_runs SET updated_at = now() + interval '1 hour' WHERE id = $1`, older)
+		`UPDATE instance_test_runs SET updated_at = now() + interval '1 hour' WHERE id = $1`, older)
 	if err != nil {
 		t.Fatal(err)
 	}

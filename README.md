@@ -44,10 +44,16 @@ go install github.com/pressly/goose/v3/cmd/goose@v3.29.0
 go install github.com/sqlc-dev/sqlc/cmd/sqlc@latest
 ```
 
-Create the two schemas (`river` for River's tables, `testserver` for this app's tables) and the `testserver.instance_test_runs` table:
+This app's tables go in the schema named by `search_path` in `DATABASE_URL` (here `testserver`). The SQL files contain no schema names. Create that schema once. goose cannot do it, because it creates its own history table `goose_db_version` in that schema before it runs any migration:
 
 ```
-goose -dir db/migrations postgres "postgres://postgres:river@localhost:5434/river" up
+docker exec river-pg psql -U postgres -d river -c "CREATE SCHEMA IF NOT EXISTS testserver"
+```
+
+Then run the migrations. They create the `testserver.instance_test_runs` table and the `river` schema (for River's tables):
+
+```
+goose -dir db/migrations postgres "postgres://postgres:river@localhost:5434/river?search_path=testserver" up
 ```
 
 If you have `make`, `make tools`, `make migrate-up` (reads `DATABASE_URL` from a `.env` file) and `make sqlc` do the same.
@@ -73,7 +79,7 @@ All settings are environment variables. All are optional. See [.env.example](.en
 | Variable | Default | Meaning |
 |---|---|---|
 | `HTTP_ADDR` | `:8080` | Address the server listens on |
-| `DATABASE_URL` | `postgres://postgres:river@localhost:5434/river` | Postgres connection string |
+| `DATABASE_URL` | `postgres://postgres:river@localhost:5434/river?search_path=testserver` | Postgres connection string. It must include `search_path`; the server refuses to start without it, so it never silently uses the `public` schema |
 | `OPENAPI_PATH` | `openapi.yaml` | The OpenAPI spec that every request is checked against |
 | `RIVER_MAX_WORKERS` | `5` | How many jobs run at the same time |
 | `RIVER_JOB_TIMEOUT` | `5m` | A job running longer than this is cancelled. Keep it larger than the number of tests times `TEST_TIMEOUT` |
@@ -93,7 +99,7 @@ The server is then on http://localhost:7000 and Postgres on localhost:5434 (user
 docker compose down
 ```
 
-The database data is kept in a Docker volume. To delete it as well, add `-v` to `docker compose down`.
+The database data is kept in a Docker volume. To delete it as well, add `-v` to `docker compose down`. If you started this project before `search_path` was added, delete the volume once, because the old tables were created differently.
 
 If port 5434 or 7000 is already used, pick other ports. In PowerShell:
 
@@ -108,7 +114,7 @@ docker build -t river-job-runner .
 ```
 
 ```
-docker run -p 7000:8080 -e DATABASE_URL=postgres://postgres:river@host.docker.internal:5434/river river-job-runner
+docker run -p 7000:8080 -e DATABASE_URL="postgres://postgres:river@host.docker.internal:5434/river?search_path=testserver" river-job-runner
 ```
 
 ## Use it
