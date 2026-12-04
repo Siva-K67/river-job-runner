@@ -2,10 +2,10 @@
 // status JSON on the job's database row, in this shape:
 //
 //	{"tests": [
-//	  {"test_name": "url_reachable", "status": "PASS",   "message": "url is reachable", "created_at": "...", "updated_at": "..."},
-//	  {"test_name": "good_status",   "status": "FAIL",   "message": "expected status 200, got 404", ...},
-//	  {"test_name": "panics",        "status": "ERROR",  "message": "panic: ...", ...},
-//	  {"test_name": "answers_fast",  "status": "QUEUED", "message": "waiting to run", ...}
+//	  {"test_name": "TLS configured", "status": "PASS",   "message": "TLS 1.3 is configured and verified.", "created_at": "...", "updated_at": "..."},
+//	  {"test_name": "good_status",    "status": "FAIL",   "message": "expected status 200, got 404", ...},
+//	  {"test_name": "other_test",     "status": "ERROR",  "message": "panic: ...", ...},
+//	  {"test_name": "next_test",      "status": "QUEUED", "message": "Waiting to run.", ...}
 //	]}
 //
 // Every test always has a message. Status is QUEUED, RUNNING, PASS, FAIL, ERROR or ABORTED:
@@ -43,34 +43,30 @@ const (
 	StatusAborted = "ABORTED"
 )
 
-// Test is one named check inside the job. PassMessage is the message shown
-// when it passes. Run returns nil for PASS,
-// Failf(...) for FAIL, or any other error (or a panic) for ERROR.
+// Test is one named check inside the job. Run returns the message to show and
+// a nil error for PASS, Failf(...) for FAIL, or any other error (or a panic)
+// for ERROR. The message is only used for PASS.
 type Test interface {
 	Name() string
-	PassMessage() string
-	Run(ctx context.Context) error
+	Run(ctx context.Context) (string, error)
 }
 
 // TestFunc lets a plain function be used as a Test body, like http.HandlerFunc.
-type TestFunc func(ctx context.Context) error
+type TestFunc func(ctx context.Context) (string, error)
 
-func (f TestFunc) Run(ctx context.Context) error { return f(ctx) }
+func (f TestFunc) Run(ctx context.Context) (string, error) { return f(ctx) }
 
 // namedTest pairs a name with a test function.
 type namedTest struct {
-	name    string
-	passMsg string
+	name string
 	TestFunc
 }
 
 func (t namedTest) Name() string { return t.name }
 
-func (t namedTest) PassMessage() string { return t.passMsg }
-
-// NewTest builds a Test from a name, the message shown on PASS, and a function.
-func NewTest(name, passMsg string, fn func(ctx context.Context) error) Test {
-	return namedTest{name: name, passMsg: passMsg, TestFunc: fn}
+// NewTest builds a Test from a name and a function.
+func NewTest(name string, fn func(ctx context.Context) (string, error)) Test {
+	return namedTest{name: name, TestFunc: fn}
 }
 
 // failure is the error type behind Failf.
@@ -156,7 +152,7 @@ func Run(ctx context.Context, logger *slog.Logger, jobID int64, toRun []Test, te
 	start := now()
 	tests := make([]TestStatus, len(toRun))
 	for i, t := range toRun {
-		tests[i] = TestStatus{Name: t.Name(), Status: StatusQueued, Message: "waiting to run", CreatedAt: start, UpdatedAt: start}
+		tests[i] = TestStatus{Name: t.Name(), Status: StatusQueued, Message: "Waiting to run.", CreatedAt: start, UpdatedAt: start}
 	}
 	// saveRowAs saves the full list on the run's row, for the given job state.
 	saveRowAs := func(ctx context.Context, state rivertype.JobState) error {
@@ -185,9 +181,9 @@ func Run(ctx context.Context, logger *slog.Logger, jobID int64, toRun []Test, te
 	// the River job and on the run's row. ctx is already done, so it uses one
 	// that is not.
 	abort := func(ctx context.Context, startedAt time.Time) {
-		reason := "job was cancelled"
+		reason := "The job was cancelled."
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			reason = fmt.Sprintf("job timed out after %s", time.Since(startedAt).Round(time.Second))
+			reason = fmt.Sprintf("The job timed out after %s.", time.Since(startedAt).Round(time.Second))
 		}
 		for i := range tests {
 			if tests[i].Status == StatusQueued || tests[i].Status == StatusRunning {
@@ -209,7 +205,7 @@ func Run(ctx context.Context, logger *slog.Logger, jobID int64, toRun []Test, te
 		}
 	}
 	for i, t := range toRun {
-		tests[i].Status, tests[i].Message = StatusRunning, "running"
+		tests[i].Status, tests[i].Message = StatusRunning, "Running."
 		if err := save(i); err != nil {
 			return err
 		}
@@ -227,7 +223,7 @@ func Run(ctx context.Context, logger *slog.Logger, jobID int64, toRun []Test, te
 			return ctx.Err()
 		}
 		if timedOut && status != StatusPass {
-			status, message = StatusAborted, fmt.Sprintf("test timed out after %s", testTimeout)
+			status, message = StatusAborted, fmt.Sprintf("The test timed out after %s.", testTimeout)
 		}
 		tests[i].Status, tests[i].Message, tests[i].UpdatedAt = status, message, now()
 		if err := save(i); err != nil {
@@ -245,11 +241,11 @@ func outcome(ctx context.Context, t Test) (status, message string) {
 			status, message = StatusError, fmt.Sprintf("panic: %v", v)
 		}
 	}()
-	err := t.Run(ctx)
+	passMessage, err := t.Run(ctx)
 	var f *failure
 	switch {
 	case err == nil:
-		return StatusPass, t.PassMessage()
+		return StatusPass, passMessage
 	case errors.As(err, &f):
 		return StatusFail, err.Error()
 	default:

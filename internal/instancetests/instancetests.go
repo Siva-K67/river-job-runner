@@ -66,11 +66,7 @@ func testsFor(instanceType, url string) ([]livestatus.Test, error) {
 // function that returns a livestatus.Test and add it to this list.
 func aiuTests(url string) []livestatus.Test {
 	return []livestatus.Test{
-		urlReachable(url),
-		goodStatus(url),
-		answersFast(url),
-		slowTest(),
-		panics(),
+		tlsConfigured(url, nil),
 	}
 }
 
@@ -78,10 +74,6 @@ func aiuTests(url string) []livestatus.Test {
 // now and is edited separately when the two differ.
 func aipTests(url string) []livestatus.Test {
 	return []livestatus.Test{
-		urlReachable(url),
-		goodStatus(url),
-		answersFast(url),
-		slowTest(),
-		panics(),
+		tlsConfigured(url, nil),
 	}
 }

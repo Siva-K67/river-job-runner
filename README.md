@@ -10,15 +10,11 @@ While the job runs, the status of every test is saved on the job's database row 
 
 The job runs the tests for the request's `instance_type`: `aiuTests` for `AIU` and `aipTests` for `AIP` (both in `internal/instancetests/instancetests.go`). They are the same list for now.
 
-The tests today:
+The tests today (the same for `AIU` and `AIP`):
 
-| Test | What it checks | Result when it goes wrong |
+| Test | What it checks | Result |
 |---|---|---|
-| `url_reachable` | The URL answers | `FAIL` |
-| `good_status` | The answer is exactly HTTP 200 | `FAIL` ("expected status 200, got 404") |
-| `answers_fast` | The answer comes in under 2 seconds | `FAIL` |
-| `slow_test` | Waits 10 seconds, then passes. It makes a run last long enough to watch the live status | `PASS` (always) |
-| `panics` | Panics on purpose, to show the `ERROR` status | `ERROR` (always) |
+| `TLS configured` | The URL is `https://` and a TLS connection with a valid certificate can be made | `PASS` with the TLS version it found: "TLS 1.3 is configured and verified." `FAIL` with "TLS is not configured. The URL starts with http, not https." for an `http://` URL. `FAIL` with "TLS is not configured. A secure connection could not be made." if an `https://` URL cannot make a TLS connection |
 
 Status meanings:
 - `FAIL`: the test ran properly and found a problem.
@@ -170,16 +166,12 @@ Example answer:
     "id": "0192f5a1-2b3c-7d4e-8f5a-6b7c8d9e0f1a",
     "url": "http://localhost:7000/nothing-here",
     "instance_type": "AIU",
-    "status": "ERROR",
+    "status": "FAIL",
     "created_at": "2026-11-30T09:26:10.8Z",
-    "updated_at": "2026-11-30T09:26:13.99Z",
+    "updated_at": "2026-11-30T09:26:10.9Z",
     "report": {
       "tests": [
-        { "test_name": "url_reachable", "status": "PASS", "message": "url is reachable", "created_at": "2026-11-30T09:26:10.879Z", "updated_at": "2026-11-30T09:26:11.93Z" },
-        { "test_name": "good_status", "status": "FAIL", "message": "expected status 200, got 404", "created_at": "2026-11-30T09:26:10.879Z", "updated_at": "2026-11-30T09:26:12.953Z" },
-        { "test_name": "answers_fast", "status": "PASS", "message": "url answered in under 2s", "created_at": "2026-11-30T09:26:10.879Z", "updated_at": "2026-11-30T09:26:13.969Z" },
-        { "test_name": "slow_test", "status": "PASS", "message": "slow test finished", "created_at": "2026-11-30T09:26:10.879Z", "updated_at": "2026-11-30T09:26:23.979Z" },
-        { "test_name": "panics", "status": "ERROR", "message": "panic: assignment to entry in nil map", "created_at": "2026-11-30T09:26:10.879Z", "updated_at": "2026-11-30T09:26:13.987Z" }
+        { "test_name": "TLS configured", "status": "FAIL", "message": "TLS is not configured. The URL starts with http, not https.", "created_at": "2026-11-30T09:26:10.879Z", "updated_at": "2026-11-30T09:26:10.9Z" }
       ]
     }
   }
@@ -200,37 +192,35 @@ The run `status` and each test's `status` use the same words:
 | `ABORTED` | A test did not finish. Its `message` says why. Priority when several things happen: `ERROR`, then `ABORTED`, then `FAIL`. |
 
 A test is `ABORTED` in two ways:
-- **One test went over `TEST_TIMEOUT`:** only that test is `ABORTED` ("test timed out after 30s"). The next tests still run.
-- **The whole job was killed** (it ran longer than `RIVER_JOB_TIMEOUT`, was cancelled, or the server shut down): the test that was running and every test that had not started are `ABORTED` ("job timed out after 5m0s"). No more tests run.
+- **One test went over `TEST_TIMEOUT`:** only that test is `ABORTED` ("The test timed out after 30s."). The next tests still run.
+- **The whole job was killed** (it ran longer than `RIVER_JOB_TIMEOUT`, was cancelled, or the server shut down): the test that was running and every test that had not started are `ABORTED` ("The job timed out after 5m0s."). No more tests run.
 
-Every test inside `report` always has a `message` (for example "url is reachable" or "waiting to run"). `created_at` is when the job started, and `updated_at` changes when that test finishes.
+Every test inside `report` always has a `message` (for example "TLS 1.3 is configured and verified." or "Waiting to run."). `created_at` is when the job started, and `updated_at` changes when that test finishes.
 
 The job updates the row in `testserver.instance_test_runs` itself every time a test changes, so `status` and `report` stay current even if nobody calls `GET /testserver/test/<id>`. The GET call also re-reads the job from River and saves what it finds, which fixes the row if the job ended in a way the job itself could not report (for example it crashed).
 
 ## Watch it live in the terminal
 
-The tests against your own server finish in milliseconds, so there is nothing to watch. Use a slow server that waits 1 second per request and always answers 404.
+The TLS test finishes in milliseconds, so there is usually nothing to watch. To see the status change, use a server that accepts the connection and then never answers. The TLS test then stays `RUNNING` for 10 seconds and ends as `FAIL`.
 
 **Window 3:** run this and leave it open:
 
 ```
-$l = New-Object System.Net.HttpListener; $l.Prefixes.Add("http://127.0.0.1:9000/"); $l.Start(); while ($true) { $c = $l.GetContext(); Start-Sleep -Seconds 1; $c.Response.StatusCode = 404; $c.Response.Close() }
+$l = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 9000); $l.Start(); $open = New-Object System.Collections.ArrayList; while ($true) { [void]$open.Add($l.AcceptTcpClient()) }
 ```
 
 **Window 2:** start a job and watch it in one command (run both parts together so the watch starts straight away):
 
 ```
-$h = @{"x-dhruva-user-id"="0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d"}; $id = (Invoke-RestMethod -Method Post -Uri http://localhost:7000/testserver/test -ContentType "application/json" -Headers $h -Body '{"type":"instance","organization_id":"0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f","url":"http://127.0.0.1:9000/","instance_type":"AIU"}').results.id; 1..60 | % { $r = Invoke-RestMethod http://localhost:7000/testserver/test/$id -Headers $h; "$($r.results.status)  " + (($r.results.report.tests | % { "$($_.test_name)=$($_.status)" }) -join "  "); Start-Sleep -Milliseconds 250 }
+$h = @{"x-dhruva-user-id"="0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d"}; $id = (Invoke-RestMethod -Method Post -Uri http://localhost:7000/testserver/test -ContentType "application/json" -Headers $h -Body '{"type":"instance","organization_id":"0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f","url":"https://127.0.0.1:9000/","instance_type":"AIU"}').results.id; 1..50 | % { $r = Invoke-RestMethod http://localhost:7000/testserver/test/$id -Headers $h; "$($r.results.status)  " + (($r.results.report.tests | % { "$($_.test_name)=$($_.status)" }) -join "  "); Start-Sleep -Milliseconds 500 }
 ```
 
-You will see output like this:
+You will see output like this (the first line repeats for about 10 seconds):
 
 ```
-RUNNING  url_reachable=RUNNING  good_status=QUEUED  answers_fast=QUEUED  slow_test=QUEUED  panics=QUEUED
-RUNNING  url_reachable=PASS  good_status=RUNNING  answers_fast=QUEUED  slow_test=QUEUED  panics=QUEUED
-RUNNING  url_reachable=PASS  good_status=FAIL  answers_fast=RUNNING  slow_test=QUEUED  panics=QUEUED
-RUNNING  url_reachable=PASS  good_status=FAIL  answers_fast=PASS  slow_test=PASS  panics=ERROR
-ERROR  url_reachable=PASS  good_status=FAIL  answers_fast=PASS  slow_test=PASS  panics=ERROR
+RUNNING  TLS configured=RUNNING
+RUNNING  TLS configured=RUNNING
+FAIL  TLS configured=FAIL
 ```
 
 ## Run the automated tests
@@ -257,4 +247,4 @@ db/migrations                goose migration files
 db/queries                   SQL queries that sqlc turns into Go code
 ```
 
-To add a new test, write a function in `internal/instancetests/tests.go` that returns `livestatus.NewTest("name", func...)`, and add it to the `Tests` list in `internal/instancetests/instancetests.go`. Return `livestatus.Failf(...)` for a `FAIL`. Any other error, or a panic, becomes `ERROR`.
+To add a new test, write a function in `internal/instancetests/tests.go` that returns `livestatus.NewTest("name", func...)`, and add it to `aiuTests` and `aipTests` in `internal/instancetests/instancetests.go`. The function returns the message to show and an error. Return a message and `nil` for a `PASS`, and `livestatus.Failf(...)` for a `FAIL`. Any other error, or a panic, becomes `ERROR`.

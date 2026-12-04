@@ -25,6 +25,9 @@ import (
 
 func TestMain(m *testing.M) { testdb.Run(m) }
 
+// httpMessage is what the TLS test says for an http URL.
+const httpMessage = "TLS is not configured. The URL starts with http, not https."
+
 // startServer runs the real server via run() and returns its base URL.
 func startServer(t *testing.T) string {
 	t.Helper()
@@ -254,31 +257,23 @@ func waitForRun(t *testing.T, base string, id uuid.UUID) runResponse {
 	return got
 }
 
-func TestGetTestRunsAllInstanceTests(t *testing.T) {
+func TestGetTestRunsInstanceTests(t *testing.T) {
 	base := startServer(t)
+	// A plain http server has no TLS, so the TLS test fails.
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
 	defer target.Close()
 
 	got := waitForRun(t, base, startRun(t, base, target.URL))
 
-	// The panics test always errors, so the whole run is ERROR.
-	if got.Status != "ERROR" {
-		t.Errorf("run status = %s, want ERROR", got.Status)
+	if got.Status != "FAIL" {
+		t.Errorf("run status = %s, want FAIL", got.Status)
 	}
-	if len(got.Report.Tests) != 5 {
-		t.Fatalf("got %d tests, want 5", len(got.Report.Tests))
+	if len(got.Report.Tests) != 1 {
+		t.Fatalf("got %d tests, want 1", len(got.Report.Tests))
 	}
-	for _, tc := range got.Report.Tests {
-		want := "PASS"
-		if tc.Name == "panics" {
-			want = "ERROR" // this test panics on purpose
-		}
-		if tc.Status != want {
-			t.Errorf("test %s = %s, want %s", tc.Name, tc.Status, want)
-		}
-		if tc.Message == "" {
-			t.Errorf("test %s has no message", tc.Name)
-		}
+	tc := got.Report.Tests[0]
+	if tc.Name != "TLS configured" || tc.Status != "FAIL" || tc.Message != httpMessage {
+		t.Errorf("test = %s %s %q, want TLS configured FAIL %q", tc.Name, tc.Status, tc.Message, httpMessage)
 	}
 	if got.CreatedAt.Location() != time.UTC || got.UpdatedAt.Location() != time.UTC {
 		t.Errorf("times should be UTC, got %v and %v", got.CreatedAt, got.UpdatedAt)
@@ -297,7 +292,7 @@ func TestGetTestRunsAllInstanceTests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row.Status != "ERROR" || len(row.Report) == 0 {
+	if row.Status != "FAIL" || len(row.Report) == 0 {
 		t.Errorf("saved row: status = %s, report = %s", row.Status, row.Report)
 	}
 
@@ -333,8 +328,8 @@ func TestWorkerUpdatesRowWithoutGet(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	if row.Status != "ERROR" { // the panics test always errors
-		t.Fatalf("row status = %s, want ERROR", row.Status)
+	if row.Status != "FAIL" { // http://127.0.0.1:1 has no TLS
+		t.Fatalf("row status = %s, want FAIL", row.Status)
 	}
 	var report struct {
 		Tests []struct {
@@ -342,7 +337,7 @@ func TestWorkerUpdatesRowWithoutGet(t *testing.T) {
 			Status string `json:"status"`
 		} `json:"tests"`
 	}
-	if err := json.Unmarshal(row.Report, &report); err != nil || len(report.Tests) != 5 {
+	if err := json.Unmarshal(row.Report, &report); err != nil || len(report.Tests) != 1 {
 		t.Fatalf("report = %s, err = %v", row.Report, err)
 	}
 	if !row.UpdatedAt.After(row.CreatedAt) {
@@ -374,83 +369,74 @@ func TestGetTestNotFound(t *testing.T) {
 	}
 }
 
-func TestUnreachableURLFailsEveryTest(t *testing.T) {
+func TestTLSTestResults(t *testing.T) {
 	base := startServer(t)
-	got := waitForRun(t, base, startRun(t, base, "http://127.0.0.1:1"))
-
-	if got.Status != "ERROR" || len(got.Report.Tests) != 5 {
-		t.Fatalf("status = %s, tests = %d", got.Status, len(got.Report.Tests))
+	// No server listens on port 1. Both URLs fail, with different messages.
+	cases := []struct {
+		name, url, status, message string
+	}{
+		{"http url", "http://127.0.0.1:1", "FAIL", httpMessage},
+		{"https url, no secure connection", "https://127.0.0.1:1", "FAIL", "TLS is not configured. A secure connection could not be made."},
 	}
-	for _, tc := range got.Report.Tests {
-		if tc.Name == "slow_test" {
-			// It does not use the URL, so it passes even when the URL is down.
-			if tc.Status != "PASS" {
-				t.Errorf("test slow_test = %s, want PASS", tc.Status)
-			}
-		} else {
-			want := "FAIL"
-			if tc.Name == "panics" {
-				want = "ERROR"
-			}
-			if tc.Status != want || tc.Message == "" {
-				t.Errorf("test %s = %s %q, want %s with a message", tc.Name, tc.Status, tc.Message, want)
-			}
+	for _, tc := range cases {
+		got := waitForRun(t, base, startRun(t, base, tc.url))
+		if got.Status != tc.status || len(got.Report.Tests) != 1 {
+			t.Fatalf("%s: status = %s, tests = %d, want %s and 1", tc.name, got.Status, len(got.Report.Tests), tc.status)
 		}
-		if tc.CreatedAt.IsZero() || tc.UpdatedAt.Before(tc.CreatedAt) {
-			t.Errorf("test %s has bad times: %v %v", tc.Name, tc.CreatedAt, tc.UpdatedAt)
+		test := got.Report.Tests[0]
+		if test.Status != tc.status || test.Message != tc.message {
+			t.Errorf("%s: test = %s %q, want %s %q", tc.name, test.Status, test.Message, tc.status, tc.message)
+		}
+		if test.CreatedAt.IsZero() || test.UpdatedAt.Before(test.CreatedAt) {
+			t.Errorf("%s: bad times: %v %v", tc.name, test.CreatedAt, test.UpdatedAt)
 		}
 	}
 }
 
-// A job that runs longer than RIVER_JOB_TIMEOUT is killed and shown as ABORTED.
+// hangingTLSURL returns an https URL whose server accepts the connection and
+// then never answers, so the TLS test keeps waiting until its time limit.
+func hangingTLSURL(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { c.Close() })
+		}
+	}()
+	return "https://" + l.Addr().String()
+}
+
 func TestTimedOutJobIsAborted(t *testing.T) {
 	base := startServerWith(t, map[string]string{"RIVER_JOB_TIMEOUT": "3s"})
-	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
-	defer target.Close()
 
-	got := waitForRun(t, base, startRun(t, base, target.URL))
-	if got.Status != "ABORTED" || len(got.Report.Tests) != 5 {
-		t.Fatalf("status = %s, tests = %d, want ABORTED and 5", got.Status, len(got.Report.Tests))
+	got := waitForRun(t, base, startRun(t, base, hangingTLSURL(t)))
+	if got.Status != "ABORTED" || len(got.Report.Tests) != 1 {
+		t.Fatalf("status = %s, tests = %d, want ABORTED and 1", got.Status, len(got.Report.Tests))
 	}
-	for _, tc := range got.Report.Tests {
-		want := "PASS"
-		if tc.Name == "slow_test" || tc.Name == "panics" {
-			want = "ABORTED" // slow_test was running, panics never started
-		}
-		if tc.Status != want {
-			t.Errorf("test %s = %s, want %s", tc.Name, tc.Status, want)
-		}
-		if want == "ABORTED" && !strings.Contains(tc.Message, "timed out after 3s") {
-			t.Errorf("test %s message = %q, want it to say the job timed out", tc.Name, tc.Message)
-		}
+	tc := got.Report.Tests[0]
+	if tc.Status != "ABORTED" || !strings.Contains(tc.Message, "The job timed out after 3s.") {
+		t.Errorf("test %s = %s %q, want ABORTED saying the job timed out", tc.Name, tc.Status, tc.Message)
 	}
 }
 
-// A test that goes over TEST_TIMEOUT is ABORTED and the next test still runs.
-func TestSlowTestIsAbortedOthersStillRun(t *testing.T) {
+func TestTestOverTimeLimitIsAborted(t *testing.T) {
 	base := startServerWith(t, map[string]string{"TEST_TIMEOUT": "2s"})
-	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
-	defer target.Close()
 
-	got := waitForRun(t, base, startRun(t, base, target.URL))
-	want := map[string]string{
-		"url_reachable": "PASS", "good_status": "PASS", "answers_fast": "PASS",
-		"slow_test": "ABORTED", // takes 10s, limit is 2s
-		"panics":    "ERROR",   // still ran after the abort
+	got := waitForRun(t, base, startRun(t, base, hangingTLSURL(t)))
+	if got.Status != "ABORTED" || len(got.Report.Tests) != 1 {
+		t.Fatalf("status = %s, tests = %d, want ABORTED and 1", got.Status, len(got.Report.Tests))
 	}
-	if len(got.Report.Tests) != len(want) {
-		t.Fatalf("got %d tests, want %d", len(got.Report.Tests), len(want))
-	}
-	for _, tc := range got.Report.Tests {
-		if tc.Status != want[tc.Name] {
-			t.Errorf("test %s = %s, want %s", tc.Name, tc.Status, want[tc.Name])
-		}
-		if tc.Name == "slow_test" && !strings.Contains(tc.Message, "test timed out after 2s") {
-			t.Errorf("slow_test message = %q", tc.Message)
-		}
-	}
-	if got.Status != "ERROR" { // ERROR wins over ABORTED
-		t.Errorf("run status = %s, want ERROR", got.Status)
+	tc := got.Report.Tests[0]
+	if tc.Status != "ABORTED" || !strings.Contains(tc.Message, "The test timed out after 2s.") {
+		t.Errorf("test %s = %s %q, want ABORTED saying the test timed out", tc.Name, tc.Status, tc.Message)
 	}
 }
 
@@ -557,8 +543,8 @@ func TestLatestResultPicksMostRecentlyUpdated(t *testing.T) {
 	if err := json.Unmarshal(results(t, body), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.ID != second || got.Status != "ERROR" || len(got.Report.Tests) != 5 {
-		t.Errorf("got id %s status %s tests %d, want id %s ERROR 5", got.ID, got.Status, len(got.Report.Tests), second)
+	if got.ID != second || got.Status != "FAIL" || len(got.Report.Tests) != 1 {
+		t.Errorf("got id %s status %s tests %d, want id %s FAIL 1", got.ID, got.Status, len(got.Report.Tests), second)
 	}
 }
 
