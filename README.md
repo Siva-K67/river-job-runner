@@ -2,7 +2,151 @@
 
 A small Go server that runs tests against a URL in the background and shows the result live.
 
-## What is this and why?
+## What this server does (in simple words)
+
+This server checks whether another server is set up correctly. You give it a URL. It runs a few checks against that URL in the background, so you do not have to wait, and it keeps the results so you can read them at any time.
+
+You send two things:
+- **A URL**, for example `https://example.com`.
+- **A type**, `AIU` or `AIP`. These are the two kinds of server it can check. Today both get the same checks.
+
+The server answers right away with an **id**. You use that id later to read the result.
+
+**The checks** (three today, run one after another):
+
+| Check | What it asks, in simple words |
+|---|---|
+| `TLS configured` | Is the URL secure (`https://`) with a valid certificate? TLS is the technology that makes `https` secure. If yes, the message also shows which TLS version the server uses, for example "TLS 1.3 is configured and verified." |
+| `Notification endpoint` | Does the server have an address for notifications, `/dhruva/v1/consent/notification`? The check sends one request there. Any answer except "404 not found" means it exists. |
+| `DPoP token validation` | A placeholder for now. It only checks that the URL answers. It does not check any DPoP token yet. |
+
+**The result words:**
+- `QUEUED`: waiting to start.
+- `RUNNING`: running now.
+- `PASS`: the check passed.
+- `FAIL`: the check ran and found a problem.
+- `ERROR`: something unexpected went wrong.
+- `ABORTED`: the check did not finish, because it took too long or the job was stopped.
+
+The whole run is `PASS` only when every check is `PASS`.
+
+**Example.** You send `https://example.com` with type `AIU`. The server answers `202` with an id. A moment later you read the run with that id. It shows three checks, each with a status and a short message, for example `TLS configured` = `PASS`, "TLS 1.3 is configured and verified."
+
+**The addresses of the server.** All of them start with `/testserver`:
+
+| Address | What it does |
+|---|---|
+| `GET /testserver/healthz` | Says the server is up |
+| `POST /testserver/test` | Starts a run for a URL and a type |
+| `GET /testserver/test/{id}` | Reads one run with its live results |
+| `POST /testserver/test/results/latest` | Reads the caller's latest run for a type and URL |
+| `POST /testserver/admin/test/results/latest` | Reads the latest run of an organization for a type and URL |
+
+Examples with real requests are in [Use it](#use-it).
+
+## For DevOps: set it up
+
+### What you need
+
+| Need | Details |
+|---|---|
+| Postgres **18 or newer** | The table uses the `uuidv7()` function, which older versions do not have. River (the job queue) also keeps its jobs in this Postgres, so there is no other service to run. |
+| A database and a database user | The user needs `CREATE` on the database. See step 1. |
+| Network: server to Postgres | The server connects to Postgres with `DATABASE_URL`. |
+| Network: server to the URLs it tests | The server must be able to reach the URLs people give it, over `http` and `https`, on whatever ports they use. |
+| Network: callers to the server | The server listens on `HTTP_ADDR` (default `:8080`). |
+| Go, only to run the migrations | [goose](https://github.com/pressly/goose) runs the migrations. Install it with `go install github.com/pressly/goose/v3/cmd/goose@v3.29.0`. The migration files are in `db/migrations`. |
+
+### Step 1: database and user
+
+Run these as an admin user in `psql`. Use any database name. `river` is used below. The user needs `CREATE` on the database because the migration creates the `river` schema.
+
+Create the user:
+
+```
+CREATE USER testserver_app WITH PASSWORD '<password>';
+```
+
+Let it create schemas:
+
+```
+GRANT CREATE ON DATABASE river TO testserver_app;
+```
+
+Create the schema for this app's tables. This must be done by hand, because goose creates its own history table in this schema before it runs any migration:
+
+```
+CREATE SCHEMA IF NOT EXISTS testserver AUTHORIZATION testserver_app;
+```
+
+### Step 2: migrations
+
+The connection string must include `search_path=testserver`. That tells Postgres which schema holds this app's tables. The SQL files contain no schema names.
+
+```
+goose -dir db/migrations postgres "postgres://testserver_app:<password>@<host>:5432/river?search_path=testserver" up
+```
+
+This creates `testserver.instance_test_runs`, goose's history table `testserver.goose_db_version`, and the empty `river` schema. Running it again is safe.
+
+### Step 3: start the server
+
+River creates its own tables (`river_job`, `river_queue` and others) in the `river` schema when the server starts. You do nothing for that. See [Set up River](#set-up-river).
+
+Run the server as a plain program. It needs `openapi.yaml` in its working directory, or `OPENAPI_PATH` pointing to it:
+
+```
+go build -o river-job-runner .
+```
+
+```
+DATABASE_URL="postgres://testserver_app:<password>@<host>:5432/river?search_path=testserver" ./river-job-runner
+```
+
+Or run it with Docker. The `Dockerfile` builds an image of the server only. It does not start Postgres and does not run migrations, so steps 1 and 2 must be done first. The image listens on port 8080:
+
+```
+docker build -t river-job-runner .
+```
+
+```
+docker run -p 7000:8080 -e DATABASE_URL="postgres://testserver_app:<password>@<host>:5432/river?search_path=testserver" river-job-runner
+```
+
+### Settings
+
+All settings are environment variables. See [.env.example](.env.example) for the list with defaults. The server does not read that file by itself.
+
+| Variable | Required | Default | Meaning |
+|---|---|---|---|
+| `DATABASE_URL` | Yes, in real use | `postgres://postgres:river@localhost:5434/river?search_path=testserver` | Postgres connection string. It must include `search_path`. The server refuses to start without it, so it never silently uses the `public` schema. The default is only for a local development database. |
+| `HTTP_ADDR` | No | `:8080` | Address the server listens on |
+| `OPENAPI_PATH` | No | `openapi.yaml` | The OpenAPI spec that every request is checked against |
+| `RIVER_MAX_WORKERS` | No | `5` | How many runs can happen at the same time |
+| `RIVER_JOB_TIMEOUT` | No | `5m` | A run taking longer than this is cancelled. Keep it larger than the number of checks times `TEST_TIMEOUT` |
+| `TEST_TIMEOUT` | No | `30s` | One check taking longer than this is aborted, and the next check still runs |
+
+### Check that it works
+
+```
+curl http://localhost:8080/testserver/healthz
+```
+
+It should answer `200` with `{"type":"urn:dhruva:cm:Success","title":"Success","results":{"status":"ok"}}`. Use this address for a load balancer or a monitor. To see River's tables (`psql` does not accept `search_path` in the URL, so leave that part out here):
+
+```
+psql "postgres://testserver_app:<password>@<host>:5432/river" -c "\dt river.*"
+```
+
+### Good to know when running it
+
+- **Logs.** The server writes plain text lines to its error output (stderr): one line for every request and one for every check status change.
+- **Shutdown.** On Ctrl+C (SIGINT) or SIGTERM (what `docker stop` and Kubernetes send) the server finishes requests that are in progress (it waits up to 15 seconds) and stops. A run that is still going is cancelled and shows as `ABORTED` with the message "The job was cancelled.", so people can see it did not finish. If you run it in Docker or Kubernetes, make the stop grace period longer than 15 seconds (`docker stop` waits 10 seconds by default; use `docker stop -t 20`).
+- **Data grows.** Finished jobs are never deleted from `river.river_job`, and runs stay in `testserver.instance_test_runs`. This keeps the full history. Clean the tables up yourself if they get too big.
+- **No login check.** The server does not check logins. It trusts the `x-dhruva-user-id` header that the caller sends, and the admin address needs no header at all. Run it on an internal network or behind a gateway that does the authentication.
+- **The password is in `DATABASE_URL`.** Pass it as a secret and do not commit it.
+
+## How it works (details)
 
 You send the server a URL. It starts **one background job** (using [River](https://riverqueue.com), a job queue that stores jobs in Postgres). The job runs all the "instance tests" against that URL, one after another.
 
@@ -22,7 +166,7 @@ Status meanings:
 - `FAIL`: the test ran properly and found a problem.
 - `ERROR`: something unexpected happened, like a panic.
 
-## Setup
+## For developers: set up on your machine
 
 You need Go and Docker. The commands below are for Windows PowerShell.
 
@@ -70,25 +214,14 @@ go run .
 
 Leave this window open. It prints one line each time a test status changes. Stop it with Ctrl+C.
 
-### Settings
-
-All settings are environment variables. All are optional. See [.env.example](.env.example) for the list with defaults. The server does not read that file by itself, so set values in your terminal as shown above.
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `HTTP_ADDR` | `:8080` | Address the server listens on |
-| `DATABASE_URL` | `postgres://postgres:river@localhost:5434/river?search_path=testserver` | Postgres connection string. It must include `search_path`; the server refuses to start without it, so it never silently uses the `public` schema |
-| `OPENAPI_PATH` | `openapi.yaml` | The OpenAPI spec that every request is checked against |
-| `RIVER_MAX_WORKERS` | `5` | How many jobs run at the same time |
-| `RIVER_JOB_TIMEOUT` | `5m` | A job running longer than this is cancelled. Keep it larger than the number of tests times `TEST_TIMEOUT` |
-| `TEST_TIMEOUT` | `30s` | One test running longer than this is aborted, and the next test still runs |
+All settings are explained in [Settings](#settings) above.
 
 ## Set up River
 
 River is the job queue. It keeps its jobs in Postgres, so there is nothing extra to install. It needs three things:
 
 1. **A database URL.** River uses the same `DATABASE_URL` as the rest of the server (see [Settings](#settings)).
-2. **A `river` schema.** River keeps its tables in their own schema, called `river`, separate from this app's `testserver` schema. The goose migration creates it (`CREATE SCHEMA IF NOT EXISTS river`), so run the migrations first (see [Setup](#setup)).
+2. **A `river` schema.** River keeps its tables in their own schema, called `river`, separate from this app's `testserver` schema. The goose migration creates it (`CREATE SCHEMA IF NOT EXISTS river`), so run the migrations first (see [Setup](#for-developers-set-up-on-your-machine)).
 3. **Its tables.** You do not create these. When the server starts, it runs River's own migrations and creates the tables in the `river` schema. This is safe to run on every start. If the tables already exist, nothing changes.
 
 River creates these tables:
@@ -101,7 +234,7 @@ River creates these tables:
 | `river_notification` | Messages that wake the workers up |
 | `river_migration` | Which River migrations have run |
 
-To see them (with the Postgres from [Setup](#setup)):
+To see them (with the Postgres from [Setup](#for-developers-set-up-on-your-machine)):
 
 ```
 docker exec river-pg psql -U postgres -d river -c "\dt river.*"
@@ -120,7 +253,7 @@ How this app uses River:
 
 ## Run with Docker
 
-The `Dockerfile` builds an image of the server only. It does not start Postgres and does not run the migrations. First do the Postgres, schema and migration steps from "Setup" above, so the database is ready. Docker must be running. In PowerShell, build the image:
+The `Dockerfile` builds an image of the server only. It does not start Postgres and does not run the migrations. First do the Postgres, schema and migration steps from "For developers: set up on your machine" above, so the database is ready. Docker must be running. In PowerShell, build the image:
 
 ```
 docker build -t river-job-runner .
