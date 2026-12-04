@@ -5,7 +5,9 @@ import (
 	"crypto/tls"
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"cm-river-test/internal/livestatus"
@@ -44,5 +46,42 @@ func tlsConfigured(rawURL string, cfg *tls.Config) livestatus.Test {
 
 		version := conn.(*tls.Conn).ConnectionState().Version
 		return tls.VersionName(version) + " is configured and verified.", nil
+	})
+}
+
+// notificationPath is the Dhruva notification endpoint, added to the URL.
+const notificationPath = "/dhruva/v1/consent/notification"
+
+// notificationEndpoint passes when POST <url>/dhruva/v1/consent/notification
+// answers with anything except 404, because even a 400 or 401 means the
+// endpoint exists. It fails with "not configured" on a 404, and with "could
+// not be reached" when there is no answer at all.
+func notificationEndpoint(rawURL string) livestatus.Test {
+	return livestatus.NewTest("Notification endpoint", func(ctx context.Context) (string, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+			strings.TrimRight(rawURL, "/")+notificationPath, strings.NewReader("{}"))
+		if err != nil {
+			return "", fmt.Errorf("bad url %q: %w", rawURL, err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+
+		client := &http.Client{
+			Timeout: 10 * time.Second,
+			// A redirect is an answer too, so do not follow it.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			if ctx.Err() != nil {
+				return "", ctx.Err() // the time limit was hit, not a connection problem
+			}
+			return "", livestatus.Failf("Notification endpoint could not be reached.")
+		}
+		defer resp.Body.Close()
+
+		if resp.StatusCode == http.StatusNotFound {
+			return "", livestatus.Failf("Notification endpoint is not configured.")
+		}
+		return "Notification endpoint is accessible.", nil
 	})
 }

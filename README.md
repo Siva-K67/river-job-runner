@@ -15,6 +15,7 @@ The tests today (the same for `AIU` and `AIP`):
 | Test | What it checks | Result |
 |---|---|---|
 | `TLS configured` | The URL is `https://` and a TLS connection with a valid certificate can be made | `PASS` with the TLS version it found: "TLS 1.3 is configured and verified." `FAIL` with "TLS is not configured. The URL starts with http, not https." for an `http://` URL. `FAIL` with "TLS is not configured. A secure connection could not be made." if an `https://` URL cannot make a TLS connection |
+| `Notification endpoint` | `POST <url>/dhruva/v1/consent/notification` with an empty JSON body `{}`. Any answer except 404 means the endpoint exists (even 400 or 401) | `PASS` with "Notification endpoint is accessible." `FAIL` with "Notification endpoint is not configured." on a 404. `FAIL` with "Notification endpoint could not be reached." if there is no answer at all |
 
 Status meanings:
 - `FAIL`: the test ran properly and found a problem.
@@ -171,7 +172,8 @@ Example answer:
     "updated_at": "2026-11-30T09:26:10.9Z",
     "report": {
       "tests": [
-        { "test_name": "TLS configured", "status": "FAIL", "message": "TLS is not configured. The URL starts with http, not https.", "created_at": "2026-11-30T09:26:10.879Z", "updated_at": "2026-11-30T09:26:10.9Z" }
+        { "test_name": "TLS configured", "status": "FAIL", "message": "TLS is not configured. The URL starts with http, not https.", "created_at": "2026-11-30T09:26:10.879Z", "updated_at": "2026-11-30T09:26:10.9Z" },
+        { "test_name": "Notification endpoint", "status": "PASS", "message": "Notification endpoint is accessible.", "created_at": "2026-11-30T09:26:10.879Z", "updated_at": "2026-11-30T09:26:10.95Z" }
       ]
     }
   }
@@ -201,7 +203,7 @@ The job updates the row in `testserver.instance_test_runs` itself every time a t
 
 ## Watch it live in the terminal
 
-The TLS test finishes in milliseconds, so there is usually nothing to watch. To see the status change, use a server that accepts the connection and then never answers. The TLS test then stays `RUNNING` for 10 seconds and ends as `FAIL`.
+The tests finish in milliseconds, so there is usually nothing to watch. To see the status change, use a server that accepts the connection and then never answers. The TLS test stays `RUNNING` for 10 seconds and ends as `FAIL`, and then the notification test does the same.
 
 **Window 3:** run this and leave it open:
 
@@ -215,12 +217,12 @@ $l = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 900
 $h = @{"x-dhruva-user-id"="0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d"}; $id = (Invoke-RestMethod -Method Post -Uri http://localhost:7000/testserver/test -ContentType "application/json" -Headers $h -Body '{"type":"instance","organization_id":"0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f","url":"https://127.0.0.1:9000/","instance_type":"AIU"}').results.id; 1..50 | % { $r = Invoke-RestMethod http://localhost:7000/testserver/test/$id -Headers $h; "$($r.results.status)  " + (($r.results.report.tests | % { "$($_.test_name)=$($_.status)" }) -join "  "); Start-Sleep -Milliseconds 500 }
 ```
 
-You will see output like this (the first line repeats for about 10 seconds):
+You will see output like this (each line repeats for about 10 seconds while that test waits):
 
 ```
-RUNNING  TLS configured=RUNNING
-RUNNING  TLS configured=RUNNING
-FAIL  TLS configured=FAIL
+RUNNING  TLS configured=RUNNING  Notification endpoint=QUEUED
+RUNNING  TLS configured=FAIL  Notification endpoint=RUNNING
+FAIL  TLS configured=FAIL  Notification endpoint=FAIL
 ```
 
 ## Run the automated tests

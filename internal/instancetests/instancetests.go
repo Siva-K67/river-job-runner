@@ -67,6 +67,7 @@ func testsFor(instanceType, url string) ([]livestatus.Test, error) {
 func aiuTests(url string) []livestatus.Test {
 	return []livestatus.Test{
 		tlsConfigured(url, nil),
+		notificationEndpoint(url),
 	}
 }
 
@@ -75,5 +76,6 @@ func aiuTests(url string) []livestatus.Test {
 func aipTests(url string) []livestatus.Test {
 	return []livestatus.Test{
 		tlsConfigured(url, nil),
+		notificationEndpoint(url),
 	}
 }
