@@ -6,7 +6,7 @@ A small Go server that runs tests against a URL in the background and shows the 
 
 You send the server a URL. It starts **one background job** (using [River](https://riverqueue.com), a job queue that stores jobs in Postgres). The job runs all the "instance tests" against that URL, one after another.
 
-While the job runs, the status of every test is saved on the job's database row and on the run's row in `testserver.instance_test_runs`. You can read it at any time with `GET /test/{id}`, so you can watch tests go from `QUEUED` to `RUNNING` to `PASS`, `FAIL` or `ERROR`.
+While the job runs, the status of every test is saved on the job's database row and on the run's row in `testserver.instance_test_runs`. You can read it at any time with `GET /testserver/test/{id}`, so you can watch tests go from `QUEUED` to `RUNNING` to `PASS`, `FAIL` or `ERROR`.
 
 The job runs the tests for the request's `instance_type`: `aiuTests` for `AIU` and `aipTests` for `AIP` (both in `internal/instancetests/instancetests.go`). They are the same list for now.
 
@@ -124,13 +124,13 @@ Open a **second** PowerShell window. The examples use port 7000. Change it if yo
 Check the server is up:
 
 ```
-Invoke-RestMethod http://localhost:7000/healthz
+Invoke-RestMethod http://localhost:7000/testserver/healthz
 ```
 
 Start a test run. The caller is identified by the `x-dhruva-user-id` header. The server saves a row in `testserver.instance_test_runs`, queues the job, and answers right away with the row inside `results` (`id`, `organization_id`, `url`, `instance_type`, `status`, `created_at`, `updated_at`):
 
 ```
-Invoke-RestMethod -Method Post -Uri http://localhost:7000/test -ContentType "application/json" -Headers @{"x-dhruva-user-id"="0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d"} -Body '{"type":"instance","organization_id":"0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f","url":"http://localhost:7000/nothing-here","instance_type":"AIU"}'
+Invoke-RestMethod -Method Post -Uri http://localhost:7000/testserver/test -ContentType "application/json" -Headers @{"x-dhruva-user-id"="0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d"} -Body '{"type":"instance","organization_id":"0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f","url":"http://localhost:7000/nothing-here","instance_type":"AIU"}'
 ```
 
 `type` must be `instance`. `url` must be a full http or https URL. `instance_type` must be `AIU` or `AIP`. `organization_id` must be a UUID. The header must be a valid UUID. A bad request returns HTTP 400. The list of problems, keyed by field name, is in `context`.
@@ -140,7 +140,7 @@ Every answer, success or error, uses the shared envelope from `dan-common`: succ
 Read a run (use the `id` from the last step, and the same header). Each call asks River for the latest job state and test results, saves them on the row, and returns them (the job also saves them itself while it runs):
 
 ```
-Invoke-RestMethod http://localhost:7000/test/<id> -Headers @{"x-dhruva-user-id"="0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d"} | ConvertTo-Json -Depth 6
+Invoke-RestMethod http://localhost:7000/testserver/test/<id> -Headers @{"x-dhruva-user-id"="0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d"} | ConvertTo-Json -Depth 6
 ```
 
 Example answer:
@@ -188,7 +188,7 @@ A test is `ABORTED` in two ways:
 
 Every test inside `report` always has a `message` (for example "url is reachable" or "waiting to run"). `created_at` is when the job started, and `updated_at` changes when that test finishes.
 
-The job updates the row in `testserver.instance_test_runs` itself every time a test changes, so `status` and `report` stay current even if nobody calls `GET /test/<id>`. The GET call also re-reads the job from River and saves what it finds, which fixes the row if the job ended in a way the job itself could not report (for example it crashed).
+The job updates the row in `testserver.instance_test_runs` itself every time a test changes, so `status` and `report` stay current even if nobody calls `GET /testserver/test/<id>`. The GET call also re-reads the job from River and saves what it finds, which fixes the row if the job ended in a way the job itself could not report (for example it crashed).
 
 ## Watch it live in the terminal
 
@@ -203,7 +203,7 @@ $l = New-Object System.Net.HttpListener; $l.Prefixes.Add("http://127.0.0.1:9000/
 **Window 2:** start a job and watch it in one command (run both parts together so the watch starts straight away):
 
 ```
-$h = @{"x-dhruva-user-id"="0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d"}; $id = (Invoke-RestMethod -Method Post -Uri http://localhost:7000/test -ContentType "application/json" -Headers $h -Body '{"type":"instance","organization_id":"0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f","url":"http://127.0.0.1:9000/","instance_type":"AIU"}').results.id; 1..60 | % { $r = Invoke-RestMethod http://localhost:7000/test/$id -Headers $h; "$($r.results.status)  " + (($r.results.report.tests | % { "$($_.test_name)=$($_.status)" }) -join "  "); Start-Sleep -Milliseconds 250 }
+$h = @{"x-dhruva-user-id"="0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d"}; $id = (Invoke-RestMethod -Method Post -Uri http://localhost:7000/testserver/test -ContentType "application/json" -Headers $h -Body '{"type":"instance","organization_id":"0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f","url":"http://127.0.0.1:9000/","instance_type":"AIU"}').results.id; 1..60 | % { $r = Invoke-RestMethod http://localhost:7000/testserver/test/$id -Headers $h; "$($r.results.status)  " + (($r.results.report.tests | % { "$($_.test_name)=$($_.status)" }) -join "  "); Start-Sleep -Milliseconds 250 }
 ```
 
 You will see output like this:

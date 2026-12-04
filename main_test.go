@@ -62,7 +62,7 @@ func startServerWith(t *testing.T, extra map[string]string) string {
 	base := "http://" + addr
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
-		if resp, err := http.Get(base + "/healthz"); err == nil {
+		if resp, err := http.Get(base + "/testserver/healthz"); err == nil {
 			resp.Body.Close()
 			return base
 		}
@@ -86,7 +86,7 @@ func postTest(t *testing.T, base, body string) (*http.Response, []byte) {
 // postTestAs sends POST /test with the given x-dhruva-user-id header.
 func postTestAs(t *testing.T, base, user, body string) (*http.Response, []byte) {
 	t.Helper()
-	req, err := http.NewRequest(http.MethodPost, base+"/test", strings.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, base+"/testserver/test", strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +199,7 @@ type runResponse struct {
 // getTestAs sends GET /test/{id} with the given x-dhruva-user-id header.
 func getTestAs(t *testing.T, base, id, user string) (*http.Response, []byte) {
 	t.Helper()
-	req, err := http.NewRequest(http.MethodGet, base+"/test/"+id, nil)
+	req, err := http.NewRequest(http.MethodGet, base+"/testserver/test/"+id, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -473,7 +473,7 @@ func results(t *testing.T, body []byte) []byte {
 // postLatest sends POST /admin/test/results/latest.
 func postLatest(t *testing.T, base, body string) (*http.Response, []byte) {
 	t.Helper()
-	resp, err := http.Post(base+"/admin/test/results/latest", "application/json", strings.NewReader(body))
+	resp, err := http.Post(base+"/testserver/admin/test/results/latest", "application/json", strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -599,7 +599,7 @@ func TestLatestResultUsesUpdatedAtNotCreatedAt(t *testing.T) {
 // postMyLatest sends POST /test/results/latest with the given x-dhruva-user-id header.
 func postMyLatest(t *testing.T, base, user, body string) (*http.Response, []byte) {
 	t.Helper()
-	req, err := http.NewRequest(http.MethodPost, base+"/test/results/latest", strings.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, base+"/testserver/test/results/latest", strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -706,12 +706,15 @@ func TestEveryRouteIsInTheSpec(t *testing.T) {
 		status                         int
 		contains                       string
 	}{
-		{"healthz", "GET", "/healthz", "", "", 200, `"ok"`},
-		{"start test", "POST", "/test", testUser, `{"type":"instance","organization_id":"0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f","url":"http://127.0.0.1:1","instance_type":"AIP"}`, 202, "QUEUED"},
-		{"get test", "GET", "/test/" + missing, testUser, "", 404, "test run not found"},
-		{"my latest", "POST", "/test/results/latest", testUser, `{"instance_type":"AIP","url":"http://127.0.0.1:1/none"}`, 404, "test run not found"},
-		{"admin latest", "POST", "/admin/test/results/latest", "", fmt.Sprintf(`{"instance_type":"AIP","organization_id":%q,"url":"http://127.0.0.1:1/none"}`, missing), 404, "test run not found"},
+		{"healthz", "GET", "/testserver/healthz", "", "", 200, `"ok"`},
+		{"start test", "POST", "/testserver/test", testUser, `{"type":"instance","organization_id":"0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f","url":"http://127.0.0.1:1","instance_type":"AIP"}`, 202, "QUEUED"},
+		{"get test", "GET", "/testserver/test/" + missing, testUser, "", 404, "test run not found"},
+		{"my latest", "POST", "/testserver/test/results/latest", testUser, `{"instance_type":"AIP","url":"http://127.0.0.1:1/none"}`, 404, "test run not found"},
+		{"admin latest", "POST", "/testserver/admin/test/results/latest", "", fmt.Sprintf(`{"instance_type":"AIP","organization_id":%q,"url":"http://127.0.0.1:1/none"}`, missing), 404, "test run not found"},
 		{"not in the spec", "GET", "/nope", "", "", 404, `"not found"`},
+		{"old healthz path", "GET", "/healthz", "", "", 404, `"not found"`},
+		{"old start test path", "POST", "/test", testUser, "{}", 404, `"not found"`},
+		{"old admin path", "POST", "/admin/test/results/latest", "", "{}", 404, `"not found"`},
 	}
 	for _, tc := range cases {
 		status, body := do(tc.method, tc.path, tc.user, tc.body)
@@ -796,13 +799,13 @@ func TestResponsesMatchTheSpec(t *testing.T) {
 	}
 
 	url := "http://127.0.0.1:1/spec-check"
-	call("healthz", "GET", "/healthz", "", "", 200)
-	call("start test (bad body)", "POST", "/test", testUser, `{"type":"x","organization_id":"nope","url":"nope","instance_type":"XYZ"}`, 400)
-	call("start test (wrong shape)", "POST", "/test", testUser, `{"type":"instance","organization_id":"0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f","url":5,"instance_type":"AIP"}`, 400)
-	call("start test (no header)", "POST", "/test", "", `{"type":"instance","organization_id":"0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f","url":"http://127.0.0.1:1","instance_type":"AIP"}`, 400)
-	call("admin latest (body is an array)", "POST", "/admin/test/results/latest", "", `[]`, 400)
+	call("healthz", "GET", "/testserver/healthz", "", "", 200)
+	call("start test (bad body)", "POST", "/testserver/test", testUser, `{"type":"x","organization_id":"nope","url":"nope","instance_type":"XYZ"}`, 400)
+	call("start test (wrong shape)", "POST", "/testserver/test", testUser, `{"type":"instance","organization_id":"0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f","url":5,"instance_type":"AIP"}`, 400)
+	call("start test (no header)", "POST", "/testserver/test", "", `{"type":"instance","organization_id":"0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f","url":"http://127.0.0.1:1","instance_type":"AIP"}`, 400)
+	call("admin latest (body is an array)", "POST", "/testserver/admin/test/results/latest", "", `[]`, 400)
 
-	started := call("start test", "POST", "/test", testUser, fmt.Sprintf(`{"type":"instance","organization_id":"0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f","url":%q,"instance_type":"AIU"}`, url), 202)
+	started := call("start test", "POST", "/testserver/test", testUser, fmt.Sprintf(`{"type":"instance","organization_id":"0192f5a1-2b3c-7d4e-8f50-6a7b8c9d0e1f","url":%q,"instance_type":"AIU"}`, url), 202)
 	var out struct {
 		Results runResponse `json:"results"`
 	}
@@ -812,15 +815,15 @@ func TestResponsesMatchTheSpec(t *testing.T) {
 	id := out.Results.ID
 	waitForRun(t, base, id)
 
-	call("get test", "GET", "/test/"+id.String(), testUser, "", 200)
-	call("get test (not found)", "GET", "/test/"+uuid.NewString(), testUser, "", 404)
-	call("get test (bad header)", "GET", "/test/"+id.String(), "nope", "", 400)
-	call("my latest", "POST", "/test/results/latest", testUser, fmt.Sprintf(`{"instance_type":"AIU","url":%q}`, url), 200)
-	call("my latest (not found)", "POST", "/test/results/latest", testUser, fmt.Sprintf(`{"instance_type":"AIP","url":%q}`, url), 404)
-	call("my latest (bad body)", "POST", "/test/results/latest", testUser, `{"instance_type":"XYZ","url":"nope"}`, 400)
-	call("admin latest", "POST", "/admin/test/results/latest", "", fmt.Sprintf(`{"instance_type":"AIU","organization_id":%q,"url":%q}`, testOrg, url), 200)
-	call("admin latest (not found)", "POST", "/admin/test/results/latest", "", fmt.Sprintf(`{"instance_type":"AIP","organization_id":%q,"url":%q}`, testOrg, url), 404)
-	call("admin latest (bad body)", "POST", "/admin/test/results/latest", "", `{"instance_type":"XYZ","organization_id":"nope","url":"nope"}`, 400)
+	call("get test", "GET", "/testserver/test/"+id.String(), testUser, "", 200)
+	call("get test (not found)", "GET", "/testserver/test/"+uuid.NewString(), testUser, "", 404)
+	call("get test (bad header)", "GET", "/testserver/test/"+id.String(), "nope", "", 400)
+	call("my latest", "POST", "/testserver/test/results/latest", testUser, fmt.Sprintf(`{"instance_type":"AIU","url":%q}`, url), 200)
+	call("my latest (not found)", "POST", "/testserver/test/results/latest", testUser, fmt.Sprintf(`{"instance_type":"AIP","url":%q}`, url), 404)
+	call("my latest (bad body)", "POST", "/testserver/test/results/latest", testUser, `{"instance_type":"XYZ","url":"nope"}`, 400)
+	call("admin latest", "POST", "/testserver/admin/test/results/latest", "", fmt.Sprintf(`{"instance_type":"AIU","organization_id":%q,"url":%q}`, testOrg, url), 200)
+	call("admin latest (not found)", "POST", "/testserver/admin/test/results/latest", "", fmt.Sprintf(`{"instance_type":"AIP","organization_id":%q,"url":%q}`, testOrg, url), 404)
+	call("admin latest (bad body)", "POST", "/testserver/admin/test/results/latest", "", `{"instance_type":"XYZ","organization_id":"nope","url":"nope"}`, 400)
 }
 
 // The admin lookup is by organization: it returns the latest run of the

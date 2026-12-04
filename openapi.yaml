@@ -29,7 +29,7 @@ servers:
   - url: http://localhost:8080
 
 paths:
-  /healthz:
+  /testserver/healthz:
     get:
       summary: Readiness check
       operationId: healthz
@@ -46,13 +46,13 @@ paths:
                 results:
                   status: ok
 
-  /test:
+  /testserver/test:
     post:
       summary: Start a test run
       description: |
         Queues one background job that runs all tests for the instance type
         against the URL. The run is saved for the caller from the
-        x-dhruva-user-id header. Read its progress with GET /test/{id}.
+        x-dhruva-user-id header. Read its progress with GET /testserver/test/{id}.
       operationId: startTest
       parameters:
         - $ref: "#/components/parameters/UserID"
@@ -90,7 +90,7 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
-  /test/{id}:
+  /testserver/test/{id}:
     get:
       summary: Get one run with its live test results
       description: |
@@ -102,7 +102,7 @@ paths:
         - name: id
           in: path
           required: true
-          description: The id returned by POST /test.
+          description: The id returned by POST /testserver/test.
           schema:
             type: string
           example: 0192f5a0-7c1e-7a3b-9d2e-4b6f8a1c3e5d
@@ -241,7 +241,7 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
-  /test/results/latest:
+  /testserver/test/results/latest:
     post:
       summary: Get the caller's latest run for an instance type and URL
       description: |
@@ -312,7 +312,7 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
-  /admin/test/results/latest:
+  /testserver/admin/test/results/latest:
     post:
       summary: Get an organization's latest run for an instance type and URL
       description: |
@@ -503,7 +503,7 @@ components:
           format: date-time
         report:
           description: |
-            The live test results. Left out of the POST /test answer. After the
+            The live test results. Left out of the POST /testserver/test answer. After the
             job starts it lists every test, in the order they run.
           type: object
           required: [tests]
