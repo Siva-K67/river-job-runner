@@ -1,0 +1,249 @@
+{
+	"info": {
+		"_postman_id": "b2a7c9d4-5e31-4f68-a0c2-7d9e1f4b6a83",
+		"name": "cm-test-server (dev)",
+		"description": "Success cases for every cm-test-server API on dev, called by two users.\n\n**Setup**\n1. Import this collection and `dev.postman_environment.json`, then select the environment \"cm-test-server dev\".\n2. In the environment, fill in `client_secret`.\n3. Open folder 1, go to its Authorization tab, click Get New Access Token, log in as the ASP user on the Keycloak page and click Use Token.\n4. Run the requests of folder 1 in order (or run the folder).\n5. Open folder 2, do the same with the NetAdmin user, then run its requests.\n\n**Notes**\n- Passwords are typed on the Keycloak login page. They are not stored in this collection.\n- A token lasts 5 minutes. When a request returns 401 \"Token Expired\", get a new token.\n- Do not send `x-dhruva-user-id`. The gateway sets it from the token.\n- Do not add a request body to a GET request. The web application filter blocks it.\n- Folder 2 reads the runs that folder 1 creates, so run folder 1 first.",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+	},
+	"item": [
+		{
+			"name": "1. ASP user (blr.tourism.aip@dap.cdpg.io)",
+			"description": "User with the ASP-AIP and ASP-AIU roles. Click Get New Access Token on this folder's Authorization tab and log in as blr.tourism.aip@dap.cdpg.io.",
+			"item": [
+				{
+					"name": "Start run - AIU",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('202 Accepted', () => pm.response.to.have.status(202));",
+									"const run = pm.response.json().results;",
+									"pm.test('run has an id and is AIU', () => {",
+									"    pm.expect(run.id).to.be.a('string');",
+									"    pm.expect(run.instance_type).to.eql('AIU');",
+									"});",
+									"pm.environment.set('run_id', run.id);"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [{ "key": "Content-Type", "value": "application/json" }],
+						"body": {
+							"mode": "raw",
+							"raw": "{\"type\":\"instance\",\"organization_id\":\"{{organization_id}}\",\"url\":\"{{test_url}}\",\"instance_type\":\"AIU\"}",
+							"options": { "raw": { "language": "json" } }
+						},
+						"url": { "raw": "{{base_url}}/test", "host": ["{{base_url}}"], "path": ["test"] }
+					}
+				},
+				{
+					"name": "Start run - AIP",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('202 Accepted', () => pm.response.to.have.status(202));",
+									"const run = pm.response.json().results;",
+									"pm.test('run has an id and is AIP', () => {",
+									"    pm.expect(run.id).to.be.a('string');",
+									"    pm.expect(run.instance_type).to.eql('AIP');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [{ "key": "Content-Type", "value": "application/json" }],
+						"body": {
+							"mode": "raw",
+							"raw": "{\"type\":\"instance\",\"organization_id\":\"{{organization_id}}\",\"url\":\"{{test_url}}\",\"instance_type\":\"AIP\"}",
+							"options": { "raw": { "language": "json" } }
+						},
+						"url": { "raw": "{{base_url}}/test", "host": ["{{base_url}}"], "path": ["test"] }
+					}
+				},
+				{
+					"name": "Read run by id",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('200 OK', () => pm.response.to.have.status(200));",
+									"const run = pm.response.json().results;",
+									"pm.test('returns the run that was started', () => pm.expect(run.id).to.eql(pm.environment.get('run_id')));",
+									"pm.test('status is a known value', () => pm.expect(['QUEUED', 'RUNNING', 'PASS', 'FAIL', 'ERROR', 'ABORTED']).to.include(run.status));"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": { "raw": "{{base_url}}/test/{{run_id}}", "host": ["{{base_url}}"], "path": ["test", "{{run_id}}"] }
+					}
+				},
+				{
+					"name": "Read latest run - AIU",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('200 OK', () => pm.response.to.have.status(200));",
+									"const run = pm.response.json().results;",
+									"pm.test('is the latest AIU run for the url', () => {",
+									"    pm.expect(run.instance_type).to.eql('AIU');",
+									"    pm.expect(run.url).to.eql(pm.environment.get('test_url'));",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [{ "key": "Content-Type", "value": "application/json" }],
+						"body": {
+							"mode": "raw",
+							"raw": "{\"instance_type\":\"AIU\",\"url\":\"{{test_url}}\"}",
+							"options": { "raw": { "language": "json" } }
+						},
+						"url": { "raw": "{{base_url}}/test/results/latest", "host": ["{{base_url}}"], "path": ["test", "results", "latest"] }
+					}
+				},
+				{
+					"name": "Read latest run - AIP",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('200 OK', () => pm.response.to.have.status(200));",
+									"const run = pm.response.json().results;",
+									"pm.test('is the latest AIP run for the url', () => {",
+									"    pm.expect(run.instance_type).to.eql('AIP');",
+									"    pm.expect(run.url).to.eql(pm.environment.get('test_url'));",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [{ "key": "Content-Type", "value": "application/json" }],
+						"body": {
+							"mode": "raw",
+							"raw": "{\"instance_type\":\"AIP\",\"url\":\"{{test_url}}\"}",
+							"options": { "raw": { "language": "json" } }
+						},
+						"url": { "raw": "{{base_url}}/test/results/latest", "host": ["{{base_url}}"], "path": ["test", "results", "latest"] }
+					}
+				}
+			],
+			"auth": {
+				"type": "oauth2",
+				"oauth2": [
+					{ "key": "tokenName", "value": "asp-user-token", "type": "string" },
+					{ "key": "grant_type", "value": "authorization_code", "type": "string" },
+					{ "key": "authUrl", "value": "{{keycloak_url}}/auth", "type": "string" },
+					{ "key": "accessTokenUrl", "value": "{{keycloak_url}}/token", "type": "string" },
+					{ "key": "clientId", "value": "{{client_id}}", "type": "string" },
+					{ "key": "clientSecret", "value": "{{client_secret}}", "type": "string" },
+					{ "key": "redirect_uri", "value": "https://oauth.pstmn.io/v1/callback", "type": "string" },
+					{ "key": "useBrowser", "value": true, "type": "boolean" },
+					{ "key": "client_authentication", "value": "header", "type": "string" },
+					{ "key": "addTokenTo", "value": "header", "type": "string" }
+				]
+			}
+		},
+		{
+			"name": "2. NetAdmin user (dev-cm.network-admin@dap.cdpg.io)",
+			"description": "User with the NetAdmin role. Click Get New Access Token on this folder's Authorization tab and log in as dev-cm.network-admin@dap.cdpg.io. If the browser signs you in as the previous user, sign out first at the Keycloak account page. Run folder 1 first, because these requests read the runs it creates.",
+			"item": [
+				{
+					"name": "Admin latest run - AIU",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('200 OK', () => pm.response.to.have.status(200));",
+									"const run = pm.response.json().results;",
+									"pm.test('is the latest AIU run of the organization', () => {",
+									"    pm.expect(run.instance_type).to.eql('AIU');",
+									"    pm.expect(run.organization_id).to.eql(pm.environment.get('organization_id'));",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [{ "key": "Content-Type", "value": "application/json" }],
+						"body": {
+							"mode": "raw",
+							"raw": "{\"instance_type\":\"AIU\",\"organization_id\":\"{{organization_id}}\",\"url\":\"{{test_url}}\"}",
+							"options": { "raw": { "language": "json" } }
+						},
+						"url": { "raw": "{{base_url}}/admin/test/results/latest", "host": ["{{base_url}}"], "path": ["admin", "test", "results", "latest"] }
+					}
+				},
+				{
+					"name": "Admin latest run - AIP",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('200 OK', () => pm.response.to.have.status(200));",
+									"const run = pm.response.json().results;",
+									"pm.test('is the latest AIP run of the organization', () => {",
+									"    pm.expect(run.instance_type).to.eql('AIP');",
+									"    pm.expect(run.organization_id).to.eql(pm.environment.get('organization_id'));",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [{ "key": "Content-Type", "value": "application/json" }],
+						"body": {
+							"mode": "raw",
+							"raw": "{\"instance_type\":\"AIP\",\"organization_id\":\"{{organization_id}}\",\"url\":\"{{test_url}}\"}",
+							"options": { "raw": { "language": "json" } }
+						},
+						"url": { "raw": "{{base_url}}/admin/test/results/latest", "host": ["{{base_url}}"], "path": ["admin", "test", "results", "latest"] }
+					}
+				}
+			],
+			"auth": {
+				"type": "oauth2",
+				"oauth2": [
+					{ "key": "tokenName", "value": "net-admin-token", "type": "string" },
+					{ "key": "grant_type", "value": "authorization_code", "type": "string" },
+					{ "key": "authUrl", "value": "{{keycloak_url}}/auth", "type": "string" },
+					{ "key": "accessTokenUrl", "value": "{{keycloak_url}}/token", "type": "string" },
+					{ "key": "clientId", "value": "{{client_id}}", "type": "string" },
+					{ "key": "clientSecret", "value": "{{client_secret}}", "type": "string" },
+					{ "key": "redirect_uri", "value": "https://oauth.pstmn.io/v1/callback", "type": "string" },
+					{ "key": "useBrowser", "value": true, "type": "boolean" },
+					{ "key": "client_authentication", "value": "header", "type": "string" },
+					{ "key": "addTokenTo", "value": "header", "type": "string" }
+				]
+			}
+		}
+	]
+}
